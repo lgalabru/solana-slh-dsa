@@ -54,7 +54,8 @@ deploy env="localnet": program
     {{surfpool}} run deployment -u --env {{env}}
 
 # Check that the throwaway payer holds enough devnet SOL for a full run; if not, print where to
-# send it. A run needs about 1.35 SOL: 1.19 for the 14 buffers' rent, 0.12 for the deployment,
+# send it. A run needs about 1.4 SOL while it runs: 1.19 for the 14 buffers' rent (returned when
+# the runbook closes them), 0.12 for the deployment,
 # 0.01 for the intruder and the fees. The RPC faucet is closed on devnet, so the SOL comes from
 # https://faucet.solana.com or from a devnet wallet of yours.
 fund-devnet: program

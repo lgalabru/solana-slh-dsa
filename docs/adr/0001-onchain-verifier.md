@@ -38,8 +38,9 @@ function (Algorithm 20) is tested through the specification but not exposed.
 (SIMD-0385, 4,096 B). The client writes both into a program-owned buffer account in chunks, then
 calls `Verify`, which reads them there. The vectors runbook uses v1 transactions: a 7,856-byte
 signature and its message take three or four transactions instead of a dozen legacy ones. `Verify` succeeds or fails the instruction, so a later instruction in the same transaction,
-or a program calling it, can rely on the outcome. Instructions and the buffer layout are in the
-[program README](../../packages/slh-dsa-program/README.md).
+or a program calling it, can rely on the outcome. `Close` then returns the buffer's rent. The
+buffer logic is lean-svm's `LeanSVM.UploadBuffer`, not code of this program. Instructions and the
+buffer layout are in the [program README](../../packages/slh-dsa-program/README.md).
 
 **Program shape.**
 - **Hash prefix in scratch.** Every tweakable hash starts with `PK.seed ‖ toByte(0, 48) ‖ ADRSc`.
@@ -49,15 +50,21 @@ or a program calling it, can rely on the outcome. Instructions and the buffer la
 - **Small inner calls.** The loops only touch the words that change: the hash address in a chain,
   the height and index in a climb. Their calls stay within the five arguments sBPF passes in
   registers.
-- **Shared scratch region.** All scratch memory (936-byte frame) is one stack region passed down,
-  since lean-svm forbids a stack pointer from escaping the function that allocated it. Every
-  access to it is at an offset the compiler can bound, which lean-svm enforces.
+- **Shared scratch region.** All scratch memory (920 bytes) is one stack region passed down,
+  since lean-svm forbids a stack pointer from escaping the function that allocated it. Its
+  fields are declared with `svm_scratch`, which computes their aligned offsets; every access is
+  at an offset the compiler can bound, which lean-svm enforces.
+- **SDK for the plumbing.** Byte helpers, multi-slice hashing (`Slices`), custom errors
+  (`svm_errors`), the scratch layout and the upload buffer come from `LeanSVM.Sdk`
+  ([lgalabru/lean-svm#2](https://github.com/lgalabru/lean-svm/pull/2)), so `Verifier.lean` holds
+  the FIPS 205 algorithms and the `Verify` instruction.
 
 ## Compute budget
 
-Measured on a Surfpool surfnet (Agave 4.3.2 runtime) for the certified build (8,400 B) that the
+Measured on a Surfpool surfnet (Agave 4.3.2 runtime) for the certified build (8,784 B) that the
 deployment runbook ships, sent as v1 transactions whose config carries the compute unit limit:
-404,170 and 415,666 CU on the two valid NIST vectors. Sent as legacy transactions, the
+404,188 and 415,684 CU on the two valid NIST vectors. Before the SDK port (8,400 B, no `Close`),
+the same vectors cost 404,170 and 415,666 CU: dispatching on an argument slice costs 18 CU. Sent as legacy transactions, the
 compute-budget instruction added 120 CU (404,290 and 415,786); the default build (8,264 B)
 measured 403,776 and 415,272 CU that way.
 
@@ -74,7 +81,7 @@ creation, then up to 3,800).
 | `packages/slh-dsa-spec/SlhDsa/Params.lean` | Parameter sets (Table 2), derived lengths (equations 5.1 to 5.4) |
 | `packages/slh-dsa-spec/SlhDsa/Spec.lean` | FIPS 205 verification over bytes |
 | `packages/slh-dsa-spec/SlhDsaTest/Acvp.lean` | Specification against NIST's vectors |
-| `packages/slh-dsa-program/SlhDsaProgram/Verifier.lean` | The on-chain program (`Write`, `Verify`) |
+| `packages/slh-dsa-program/SlhDsaProgram/Verifier.lean` | The on-chain program (`Write`, `Verify`, `Close`) |
 | `scripts/acvp/extract.py` | Selects the implemented vectors from NIST's file |
 | `runbooks/deployment/` | Surfpool runbook: deploys the certified build from `build/` |
 | `scripts/acvp/runbook.py` | Generates the Surfpool `vectors` runbook from NIST's vectors |
@@ -89,10 +96,11 @@ creation, then up to 3,800).
   vectors for SHA2-128s and SHA2-128f, pure and internal (8 valid, 48 invalid: wrong signature
   length, modified `R`, FORS or hypertree signature, modified message).
 - **Program:** on a surfnet, the deployment runbook deploys the certified build and the vectors
-  runbook sends every SHA2-128s pure vector: `CreateAccountWithSeed` and the first `Write`, the
-  remaining `Write`s, then `Verify` (214 transactions). `check.py` requires success for the 2
+  runbook sends every SHA2-128s pure vector as v1 transactions: `CreateAccountWithSeed` and the
+  first `Write`, the remaining `Write`s, then `Verify`, and finally `Close` (85 transactions). `check.py` requires success for the 2
   valid vectors and error `1` for the 12 invalid ones. Two more writes must be refused: one past
-  the end of a buffer (error `2`) and one by a key that is not its authority (error `3`).
+  the end of a buffer (error `2`) and one by a key that is not its authority (error `3`), and
+  every buffer must close.
 - **Compiler:** the deployed build passes lean-svm's certification (lowering, 213 optimizer
   steps, register allocation and code generation).
 - **In the kernel:** every size the program uses is tied to `SHA2_128s` by `svm_const`; the
@@ -106,5 +114,5 @@ the vectors.
 - **No proof yet** that the program computes `SlhDsa.verify`; agreement rests on 14 vectors, 2
   of them valid ([trust boundary](../../packages/slh-dsa-program/TRUST.md)).
 - **One parameter set on chain**, and no pre-hash interface ([RFD 0001](../rfd/0001-prehash-and-parameter-sets.md)).
-- **No `Close`**, so buffer rent cannot be reclaimed yet.
-- **Surfnet only**, not tested on a cluster.
+- **Per-instruction accounts are parsed by hand** in the entrypoint; lean-svm's `svm_accounts`
+  assumes one account list per program ([RFD 0002](../rfd/0002-lean-svm-anchor-gaps.md)).

@@ -10,17 +10,18 @@ A Solana program, compiled to sBPF by lean-svm, that computes `SlhDsa.verify SHA
 algorithm or member function it implements, as `SlhDsa.Spec` does.
 
 A signature (7,856 bytes) and a message do not fit in a transaction, so they are written in chunks
-into a buffer account, then verified from there.
+into an upload buffer (`LeanSVM.UploadBuffer`), verified from there, and the buffer closed to get
+its rent back.
 
 | Tag | Instruction | Accounts | Data after the tag |
 |---|---|---|---|
 | 0 | Write  | buffer `[writable]`, authority `[signer]` | offset `u32` LE, bytes |
 | 1 | Verify | buffer | `PK` (32), `|ctx|` (1), `ctx`, signature length `u16` LE, message length `u32` LE |
+| 2 | Close  | buffer `[writable]`, authority `[signer]`, recipient `[writable]` | — |
 
-Buffer layout: magic `u32` @ 0 (zero until the first write), authority @ 8, payload @ 40. The
-payload holds the signature, then the message. The first write claims the buffer for its signer.
-Create the account (owned by this program) and write to it in one transaction so nobody else can
-claim it in between.
+The buffer's payload holds the signature, then the message. The first write claims the buffer for
+its signer: create the account (owned by this program) and write to it in one transaction so
+nobody else can claim it in between.
 -/
 
 open LeanSVM LeanSVM.Verify SlhDsa
@@ -64,120 +65,86 @@ inductive AdrsType where
 @[inline] def AdrsType.code : AdrsType → UInt8
   | .wotsHash => 0 | .wotsPk => 1 | .tree => 2 | .forsTree => 3 | .forsRoots => 4
 
-/-- The program's errors, returned as custom program errors so clients can tell them from
-runtime errors. The codes are part of the interface: do not renumber. -/
-inductive SlhDsaError where
-  | invalidSignature | writeOutOfBounds | wrongAuthority
+/-- The program's errors, as clients see them in `Custom(code)`. The codes are part of the
+interface: do not renumber. -/
+svm_errors SlhDsaError where
+  /-- The signature does not verify, or has the wrong length. -/
+  | invalidSignature = 1
+  /-- A write past the end of the buffer's payload. -/
+  | writeOutOfBounds = 2
+  /-- A write or close by a key that is not the buffer's authority. -/
+  | wrongAuthority = 3
 
-@[inline] def SlhDsaError.err : SlhDsaError → UInt64
-  | .invalidSignature => Err.custom 1 | .writeOutOfBounds => Err.custom 2
-  | .wrongAuthority => Err.custom 3
-
-/-! ### Buffer account -/
-
-abbrev BUFFER_MAGIC : UInt32 := 0x534c4844 -- "SLHD"
-
-svm_struct BufferHeader where
-  | magic     : u32    @ 0
-  | authority : pubkey @ 8
-
-abbrev PAYLOAD_OFFSET : UInt64 := 40
+/-- The upload buffer's magic: `"SLHD"`. -/
+abbrev BUFFER_MAGIC : UInt32 := 0x534c4844
 
 /-! ### Scratch memory
 
 One stack region the entrypoint allocates and passes down: a `stackAlloc` pointer may not escape
-the function that allocated it. The first 86 bytes are the constant prefix of every tweakable
-hash, `PK.seed ‖ toByte(0, 48) ‖ ADRSc` (FIPS 205, Section 11.2.1), so the compressed address
-lives inside it and `F`, `H` and `T` hash it in place. -/
+the function that allocated it. `prefix` is the constant start of every tweakable hash,
+`PK.seed ‖ toByte(0, 48) ‖ ADRSc` (FIPS 205, Section 11.2.1), so the compressed address lives
+inside it and `F`, `H` and `T` hash it in place. -/
 
-abbrev PREFIX_OFF : UInt64 := 0    -- 86 bytes: PK.seed (16), zeros (48), ADRSc (22)
-abbrev ADRS_OFF   : UInt64 := 64   -- ADRSc, within the prefix
-abbrev PREFIX_LEN : UInt64 := 86
-abbrev HASH_OFF   : UInt64 := 88   -- 32 bytes: the last SHA-256 output
-abbrev CUR_OFF    : UInt64 := 120  -- 16 bytes: the value being chained or climbed
-abbrev NODE_OFF   : UInt64 := 136  -- 16 bytes: what the current layer signs, then its root
-abbrev DIGEST_OFF : UInt64 := 152  -- 32 bytes: H_msg (30 used)
-abbrev DIGITS_OFF : UInt64 := 184  -- 35 bytes: one WOTS+ digit per byte
-abbrev INNER_OFF  : UInt64 := 224  -- 32 bytes: the inner SHA-256 of H_msg
-abbrev ZEROS_OFF  : UInt64 := 256  -- 8 zero bytes: the pure framing byte, the MGF1 counter
-abbrev SLICES_OFF : UInt64 := 264  -- 6 slice descriptors of 16 bytes for `sol_sha256`
-abbrev ENDS_OFF   : UInt64 := 360  -- len · n = 560 bytes: WOTS+ chain ends, or k FORS roots
-abbrev SCRATCH_LEN : UInt64 := ENDS_OFF + WOTS_SIG_BYTES
+svm_scratch Scratch where
+  /-- `PK.seed` (16), 48 zero bytes, `ADRSc` (22). -/
+  | «prefix» : 86
+  /-- The last SHA-256 output. -/
+  | hash : 32
+  /-- The value being chained or climbed. -/
+  | cur : N64
+  /-- What the current layer signs, then its root. -/
+  | node : N64
+  /-- `H_msg` (30 of 32 bytes used). -/
+  | digest : 32
+  /-- One WOTS+ digit per byte. -/
+  | digits : LEN64
+  /-- The inner SHA-256 of `H_msg`. -/
+  | inner : 32
+  /-- Zero bytes: the pure framing byte, then the MGF1 counter. -/
+  | zeros : 8
+  /-- Slice descriptors for `sol_sha256`. -/
+  | slices : 6 * Slices.DESCRIPTOR_BYTES
+  /-- WOTS+ chain ends, or the `k` FORS roots. -/
+  | ends : WOTS_SIG_BYTES
 
-example : SCRATCH_LEN ≤ 4096 ∧ SLICES_OFF % 8 = 0 := by decide
+-- The layout the program was measured with: a change here changes the compute cost.
+example : Scratch.slices = 264 ∧ Scratch.ends = 360 ∧ Scratch.SIZE = 920 := by decide
 
-/-! ### Byte helpers -/
+/-- The compressed address, inside the prefix. -/
+abbrev ADRS : UInt64 := Scratch.«prefix» + 64
 
-/-- Store `x` at `ptr` on 4 bytes, big-endian. -/
-@[inline] def storeBe32 (ptr : Ptr) (x : UInt64) : SolanaM Unit := do
-  storeU8 ptr 0 (x >>> 24).toUInt8
-  storeU8 ptr 1 (x >>> 16).toUInt8
-  storeU8 ptr 2 (x >>> 8).toUInt8
-  storeU8 ptr 3 x.toUInt8
+/-- Point slice `k` of the scratch's descriptors at the `len` bytes at `ptr`. -/
+@[inline] def setSlice (scratch : Ptr) (k ptr len : UInt64) : SolanaM Unit :=
+  Slices.set (scratch + Scratch.slices) k ptr len
 
-/-- Store `x` at `ptr` on 8 bytes, big-endian. -/
-@[inline] def storeBe64 (ptr : Ptr) (x : UInt64) : SolanaM Unit := do
-  storeBe32 ptr (x >>> 32)
-  storeBe32 (ptr + 4) x
-
-/-- Copy one `n`-byte (16) value. -/
-@[inline] def copy16 (dst src : Ptr) : SolanaM Unit := do
-  storeU64 dst 0 (← loadU64 src 0)
-  storeU64 dst 8 (← loadU64 src 8)
-
-/-- Whether two `n`-byte values are equal. -/
-@[inline] def eq16 (a b : Ptr) : SolanaM Bool := do
-  let w0 := (← loadU64 a 0) == (← loadU64 b 0)
-  let w1 := (← loadU64 a 8) == (← loadU64 b 8)
-  pure (w0 && w1)
-
-/-- The 2-byte big-endian number at `ptr`. Fixed widths keep every stack offset bounded, which
-lean-svm requires of pointers into the stack. -/
-@[inline] def loadBe16 (ptr : Ptr) : SolanaM UInt64 := do
-  pure (((← loadU8 ptr 0).toUInt64 <<< 8) ||| (← loadU8 ptr 1).toUInt64)
-
-/-- The 7-byte big-endian number at `ptr`. -/
-@[inline] def loadBe56 (ptr : Ptr) : SolanaM UInt64 := do
-  let high := (((← loadU8 ptr 0).toUInt64 <<< 16) ||| ((← loadU8 ptr 1).toUInt64 <<< 8)
-    ||| (← loadU8 ptr 2).toUInt64)
-  let low := (((← loadU8 ptr 3).toUInt64 <<< 24) ||| ((← loadU8 ptr 4).toUInt64 <<< 16)
-    ||| ((← loadU8 ptr 5).toUInt64 <<< 8) ||| (← loadU8 ptr 6).toUInt64)
-  pure ((high <<< 32) ||| low)
-
-/-- Set slice descriptor `k` to `(ptr, len)`. -/
-@[inline] def setSlice (scratch : Ptr) (k : UInt64) (ptr len : UInt64) : SolanaM Unit := do
-  storeU64 (scratch + SLICES_OFF) (k * 16) ptr
-  storeU64 (scratch + SLICES_OFF) (k * 16 + 8) len
-
-/-- SHA-256 of the first `count` slices into the hash scratch. -/
-@[inline] def hashSlices (scratch : Ptr) (count : UInt64) : SolanaM Unit := do
-  let rc ← sha256 (scratch + SLICES_OFF) count (scratch + HASH_OFF)
-  SolanaM.require (rc == 0) Err.invalidArgument
+/-- SHA-256 of the first `count` slices, into `hash`. -/
+@[inline] def hashSlices (scratch : Ptr) (count : UInt64) : SolanaM Unit :=
+  Slices.sha256 (scratch + Scratch.slices) count (scratch + Scratch.hash)
 
 /-! ### Address member functions (FIPS 205, Table 3, compressed form) -/
 
 @[inline] def setLayerAddress (scratch : Ptr) (l : UInt64) : SolanaM Unit :=
-  storeU8 (scratch + ADRS_OFF) 0 l.toUInt8
+  storeU8 (scratch + ADRS) 0 l.toUInt8
 
 @[inline] def setTreeAddress (scratch : Ptr) (t : UInt64) : SolanaM Unit :=
-  storeBe64 (scratch + ADRS_OFF + 1) t
+  storeBe64 (scratch + ADRS + 1) t
 
 /-- Set the type and zero the 12 bytes after it. -/
 @[inline] def setTypeAndClear (scratch : Ptr) (y : AdrsType) : SolanaM Unit := do
-  storeU8 (scratch + ADRS_OFF) 9 y.code
-  storeU32 (scratch + ADRS_OFF) 10 0
-  storeU64 (scratch + ADRS_OFF) 14 0
+  storeU8 (scratch + ADRS) 9 y.code
+  storeU32 (scratch + ADRS) 10 0
+  storeU64 (scratch + ADRS) 14 0
 
 @[inline] def setKeyPairAddress (scratch : Ptr) (i : UInt64) : SolanaM Unit :=
-  storeBe32 (scratch + ADRS_OFF + 10) i
+  storeBe32 (scratch + ADRS + 10) i
 
 /-- `setChainAddress` and `setTreeHeight` write the same word. -/
 @[inline] def setWord2 (scratch : Ptr) (i : UInt64) : SolanaM Unit :=
-  storeBe32 (scratch + ADRS_OFF + 14) i
+  storeBe32 (scratch + ADRS + 14) i
 
 /-- `setHashAddress` and `setTreeIndex` write the same word. -/
 @[inline] def setWord3 (scratch : Ptr) (i : UInt64) : SolanaM Unit :=
-  storeBe32 (scratch + ADRS_OFF + 18) i
+  storeBe32 (scratch + ADRS + 18) i
 
 /-! ### Tweakable hashes (FIPS 205, Section 11.2.1)
 
@@ -188,14 +155,14 @@ is one slice in scratch; `M` is hashed where it lies. -/
 @[noinline] def tweak1 (scratch out x xLen : Ptr) : SolanaM Unit := do
   setSlice scratch 1 x xLen
   hashSlices scratch 2
-  copy16 out (scratch + HASH_OFF)
+  copy16 out (scratch + Scratch.hash)
 
 /-- `out := H(PK.seed, ADRS, left ‖ right)`, without copying the halves together. -/
 @[noinline] def tweak2 (scratch out left right : Ptr) : SolanaM Unit := do
   setSlice scratch 1 left N64
   setSlice scratch 2 right N64
   hashSlices scratch 3
-  copy16 out (scratch + HASH_OFF)
+  copy16 out (scratch + Scratch.hash)
 
 /-! ### Merkle climbs (the loops of Algorithms 11 and 17)
 
@@ -206,7 +173,7 @@ The tree index at height `j + 1` is `⌊start / 2^(j+1)⌋`, which is what the p
 svm_for climb (scratch auth : Ptr) (start leafIndex height : UInt64) from j below height do
   setWord2 scratch (j + 1)
   setWord3 scratch (start >>> (j + 1))
-  let cur := scratch + CUR_OFF
+  let cur := scratch + Scratch.cur
   let sibling := auth + j * N64
   if (leafIndex >>> j) &&& 1 == 0 then tweak2 scratch cur cur sibling
   else tweak2 scratch cur sibling cur
@@ -220,14 +187,14 @@ svm_for chain (scratch value : Ptr) from j below CHAIN_END do
 
 /-- Algorithm 4 for the message digits: the nibbles of the 16-byte node, most significant first. -/
 svm_for messageDigits (scratch : Ptr) from b below N64 do
-  let byte := (← loadU8 (scratch + NODE_OFF) b)
-  storeU8 (scratch + DIGITS_OFF) (2 * b) (byte >>> 4)
-  storeU8 (scratch + DIGITS_OFF) (2 * b + 1) (byte &&& 15)
+  let byte := (← loadU8 (scratch + Scratch.node) b)
+  storeU8 (scratch + Scratch.digits) (2 * b) (byte >>> 4)
+  storeU8 (scratch + Scratch.digits) (2 * b + 1) (byte &&& 15)
 
 /-- The checksum of Algorithm 8, lines 2 to 5: the sum of `w − 1 − digit` over the message digits. -/
 def checksum (scratch : Ptr) (i acc : UInt64) : SolanaM UInt64 := do
   if _h : i < LEN1_64 then
-    checksum scratch (i + 1) (acc + CHAIN_END - (← loadU8 (scratch + DIGITS_OFF) i).toUInt64)
+    checksum scratch (i + 1) (acc + CHAIN_END - (← loadU8 (scratch + Scratch.digits) i).toUInt64)
   else pure acc
 termination_by LEN1_64.toNat - i.toNat
 decreasing_by exact LeanSVM.Loop.measure_dec ‹_›
@@ -235,10 +202,10 @@ decreasing_by exact LeanSVM.Loop.measure_dec ‹_›
 /-- Copy each chain value of the signature into `ends` and chain it from its digit to the end
 (Algorithm 8, lines 9 to 12). -/
 svm_for chainAll (scratch sig : Ptr) from i below LEN64 do
-  let slot := scratch + ENDS_OFF + i * N64
+  let slot := scratch + Scratch.ends + i * N64
   copy16 slot (sig + i * N64)
   setWord2 scratch i
-  chain scratch slot (← loadU8 (scratch + DIGITS_OFF) i).toUInt64
+  chain scratch slot (← loadU8 (scratch + Scratch.digits) i).toUInt64
 
 /-- Algorithm 8, `wots_pkFromSig`: the WOTS+ public key the signature `sig` of the node reaches,
 written to `cur`. The address holds the layer, tree and key pair on entry. -/
@@ -246,13 +213,13 @@ written to `cur`. The address holds the layer, tree and key pair on entry. -/
   messageDigits scratch 0
   -- `csum << 4`, then its three nibbles: the top 12 bits of the two-byte `toByte(csum, 2)`
   let csum ← checksum scratch 0 0
-  storeU8 (scratch + DIGITS_OFF) LEN1_64 (csum >>> 8 &&& 15).toUInt8
-  storeU8 (scratch + DIGITS_OFF) (LEN1_64 + 1) (csum >>> 4 &&& 15).toUInt8
-  storeU8 (scratch + DIGITS_OFF) (LEN1_64 + 2) (csum &&& 15).toUInt8
+  storeU8 (scratch + Scratch.digits) LEN1_64 (csum >>> 8 &&& 15).toUInt8
+  storeU8 (scratch + Scratch.digits) (LEN1_64 + 1) (csum >>> 4 &&& 15).toUInt8
+  storeU8 (scratch + Scratch.digits) (LEN1_64 + 2) (csum &&& 15).toUInt8
   chainAll scratch sig 0
   setTypeAndClear scratch .wotsPk
   setKeyPairAddress scratch keypair
-  tweak1 scratch (scratch + CUR_OFF) (scratch + ENDS_OFF) WOTS_SIG_BYTES
+  tweak1 scratch (scratch + Scratch.cur) (scratch + Scratch.ends) WOTS_SIG_BYTES
 
 /-! ### XMSS and the hypertree (FIPS 205, Sections 6 and 7) -/
 
@@ -266,7 +233,7 @@ message, and the XMSS root replaces it. -/
   wotsPkFromSig scratch sigXmss idx
   setTypeAndClear scratch .tree
   climb scratch (sigXmss + WOTS_SIG_BYTES) idx idx HP64 0
-  copy16 (scratch + NODE_OFF) (scratch + CUR_OFF)
+  copy16 (scratch + Scratch.node) (scratch + Scratch.cur)
 
 /-- Algorithm 13, `ht_verify`, lines 1 to 14: one XMSS layer per step, the bottom one at the
 leaf `idxLeaf`, each one above at the leaf the tree index below it gives. -/
@@ -279,8 +246,7 @@ svm_for htLayers (scratch sigHt : Ptr) (idxTree idxLeaf : UInt64) from j below D
 /-- Algorithm 4 for FORS: index `i` (12 bits, most significant first) of `md`. -/
 @[inline] def forsIndex (scratch : Ptr) (i : UInt64) : SolanaM UInt64 := do
   let bit := i * A64
-  let md := scratch + DIGEST_OFF + (bit >>> 3)
-  let w := ((← loadU8 md 0).toUInt64 <<< 8) ||| (← loadU8 md 1).toUInt64
+  let w ← loadBe16 (scratch + Scratch.digest + (bit >>> 3))
   pure ((w >>> (16 - (bit &&& 7) - A64)) &&& ((1 <<< A64) - 1))
 
 /-- Algorithm 17, lines 2 to 20: the root of each FORS tree, written to `ends[i]`. The address
@@ -291,9 +257,9 @@ svm_for forsRoots (scratch sigFors : Ptr) from i below K64 do
   let tree := sigFors + i * FORS_TREE_BYTES
   setWord2 scratch 0
   setWord3 scratch start
-  tweak1 scratch (scratch + CUR_OFF) tree N64
+  tweak1 scratch (scratch + Scratch.cur) tree N64
   climb scratch (tree + N64) start index A64 0
-  copy16 (scratch + ENDS_OFF + i * N64) (scratch + CUR_OFF)
+  copy16 (scratch + Scratch.ends + i * N64) (scratch + Scratch.cur)
 
 /-! ### SLH-DSA (FIPS 205, Algorithms 20 and 24) -/
 
@@ -304,32 +270,32 @@ MGF1 needs one block: `m = 30 ≤ 32`. -/
   let ctxLen := (← loadU8 ctx 0).toUInt64
   setSlice scratch 0 R N64
   setSlice scratch 1 pk PK64
-  setSlice scratch 2 (scratch + ZEROS_OFF) 1
+  setSlice scratch 2 (scratch + Scratch.zeros) 1
   setSlice scratch 3 ctx (1 + ctxLen)
   setSlice scratch 4 msg msgLen
   hashSlices scratch 5
-  copy16 (scratch + INNER_OFF) (scratch + HASH_OFF)
-  copy16 (scratch + INNER_OFF + 16) (scratch + HASH_OFF + 16)
+  copy16 (scratch + Scratch.inner) (scratch + Scratch.hash)
+  copy16 (scratch + Scratch.inner + 16) (scratch + Scratch.hash + 16)
   setSlice scratch 1 pk N64
-  setSlice scratch 2 (scratch + INNER_OFF) 32
-  setSlice scratch 3 (scratch + ZEROS_OFF) 4
+  setSlice scratch 2 (scratch + Scratch.inner) 32
+  setSlice scratch 3 (scratch + Scratch.zeros) 4
   hashSlices scratch 4
-  copy16 (scratch + DIGEST_OFF) (scratch + HASH_OFF)
-  copy16 (scratch + DIGEST_OFF + 16) (scratch + HASH_OFF + 16)
+  copy16 (scratch + Scratch.digest) (scratch + Scratch.hash)
+  copy16 (scratch + Scratch.digest + 16) (scratch + Scratch.hash + 16)
 
 /-- Algorithm 24, `slh_verify(M, SIG, ctx, PK)`, for a signature of the right length (the caller
 checks it); fails with `invalidSignature` if the signature is not valid. -/
 def verify (scratch pk ctx msg msgLen sig : Ptr) : SolanaM Unit := do
   -- zero the hash prefix padding and the zero bytes, and copy `PK.seed` in
   forU8Zero scratch
-  copy16 (scratch + PREFIX_OFF) pk
+  copy16 (scratch + Scratch.«prefix») pk
   hMsg scratch sig pk ctx msg msgLen
   -- Algorithm 20, lines 9 to 13: `md`, then the tree and leaf indices
-  let d := scratch + DIGEST_OFF
+  let d := scratch + Scratch.digest
   let idxTree := (← loadBe56 (d + MD_BYTES)) &&& ((1 <<< TREE_BITS) - 1)
   let idxLeaf := (← loadBe16 (d + MD_BYTES + 7)) &&& ((1 <<< HP64) - 1)
   -- every tweakable hash from here on starts with the prefix slice
-  setSlice scratch 0 (scratch + PREFIX_OFF) PREFIX_LEN
+  setSlice scratch 0 (scratch + Scratch.«prefix») Scratch.prefix_LEN
   -- Algorithm 20, lines 14 to 17, and Algorithm 17, lines 21 to 24: the FORS public key
   setLayerAddress scratch 0
   setTreeAddress scratch idxTree
@@ -338,10 +304,10 @@ def verify (scratch pk ctx msg msgLen sig : Ptr) : SolanaM Unit := do
   forsRoots scratch (sig + N64) 0
   setTypeAndClear scratch .forsRoots
   setKeyPairAddress scratch idxLeaf
-  tweak1 scratch (scratch + NODE_OFF) (scratch + ENDS_OFF) ROOTS_BYTES
+  tweak1 scratch (scratch + Scratch.node) (scratch + Scratch.ends) ROOTS_BYTES
   -- Algorithm 13: the hypertree, then compare with `PK.root`
   htLayers scratch (sig + HT_OFFSET) idxTree idxLeaf 0
-  SolanaM.require (← eq16 (scratch + NODE_OFF) (pk + N64)) SlhDsaError.invalidSignature.err
+  SolanaM.require (← eq16 (scratch + Scratch.node) (pk + N64)) SlhDsaError.invalidSignature.err
 where
   /-- Zero bytes 16 to 64 of the prefix and the zero bytes: the stack is not cleared for us. -/
   forU8Zero (scratch : Ptr) : SolanaM Unit := do
@@ -351,63 +317,45 @@ where
     storeU64 scratch 40 0
     storeU64 scratch 48 0
     storeU64 scratch 56 0
-    storeU64 scratch ZEROS_OFF 0
+    storeU64 scratch Scratch.zeros 0
 
 /-! ### Instructions -/
 
-/-- `Write`: copy `bytes` into the payload at `offset`, claiming the buffer on first use. -/
-def processWrite (input : Ptr) : SolanaM Unit := do
-  let (buffer, authority, ix, programId) ← Input.parse2 input
-  SolanaM.require (← AccountView.isWritable buffer) Err.invalidAccountData
-  SolanaM.require (← AccountView.isSigner authority) Err.missingRequiredSignature
-  SolanaM.require (← pubkeyEq (AccountView.ownerPtr buffer) programId) Err.illegalOwner
-  let dataLen ← AccountView.dataLen buffer
-  SolanaM.require (dataLen >= PAYLOAD_OFFSET) Err.invalidAccountData
-  SolanaM.require (ix.len >= 5) Err.invalidInstructionData
-  let offset := (← loadU32 ix.ptr 1).toUInt64
-  let len := ix.len - 5
-  let room := dataLen - PAYLOAD_OFFSET
-  SolanaM.require (offset <= room && len <= room - offset) SlhDsaError.writeOutOfBounds.err
-  let header := AccountView.dataPtr buffer
-  let magic ← BufferHeader.get_magic header
-  if magic == 0 then
-    BufferHeader.set_magic header BUFFER_MAGIC
-    BufferHeader.copy_authority header (AccountView.keyPtr authority)
-  else
-    SolanaM.require (magic == BUFFER_MAGIC) Err.invalidAccountData
-    BufferHeader.require_authority header (AccountView.keyPtr authority)
-      SlhDsaError.wrongAuthority.err
-  memcpy (header + PAYLOAD_OFFSET + offset) (ix.ptr + 5) len
-
-/-- `Verify`: succeed only if the buffer's payload holds a valid signature, then the message. -/
-def processVerify (input : Ptr) : SolanaM Unit := do
-  let (buffer, ix, programId) ← Input.parse1 input
-  SolanaM.require (← pubkeyEq (AccountView.ownerPtr buffer) programId) Err.illegalOwner
-  let dataLen ← AccountView.dataLen buffer
-  SolanaM.require (dataLen >= PAYLOAD_OFFSET) Err.invalidAccountData
-  let header := AccountView.dataPtr buffer
-  SolanaM.require ((← BufferHeader.get_magic header) == BUFFER_MAGIC) Err.uninitializedAccount
-  -- [tag][PK][|ctx|][ctx][signature length u16][message length u32]
-  SolanaM.require (ix.len >= 1 + PK64 + 1) Err.invalidInstructionData
-  let pk := ix.ptr + 1
+/-- `Verify`: succeed only if the buffer's payload holds a valid signature, then the message.
+`args = [PK][|ctx|][ctx][signature length u16][message length u32]`. -/
+def processVerify (buffer : AccountView) (programId : Ptr) (args : LeanSVM.ByteSlice) :
+    SolanaM Unit := do
+  let payload ← UploadBuffer.payload buffer programId BUFFER_MAGIC
+  SolanaM.require (args.len >= PK64 + 1) Err.invalidInstructionData
+  let pk := args.ptr
   let ctx := pk + PK64
   let ctxLen := (← loadU8 ctx 0).toUInt64
-  SolanaM.require (ix.len == 1 + PK64 + 1 + ctxLen + 6) Err.invalidInstructionData
+  SolanaM.require (args.len == PK64 + 1 + ctxLen + 6) Err.invalidInstructionData
   let sigLen := (← loadU16 (ctx + 1 + ctxLen) 0).toUInt64
   let msgLen := (← loadU32 (ctx + 1 + ctxLen) 2).toUInt64
-  SolanaM.require (sigLen + msgLen <= dataLen - PAYLOAD_OFFSET) Err.invalidInstructionData
+  SolanaM.require (sigLen + msgLen <= payload.len) Err.invalidInstructionData
   -- Algorithm 20, lines 1 to 3: a signature of the wrong length is invalid
   SolanaM.require (sigLen == SIG64) SlhDsaError.invalidSignature.err
-  let sig := header + PAYLOAD_OFFSET
-  let scratch ← stackAlloc SCRATCH_LEN
-  verify scratch pk ctx (sig + SIG64) msgLen sig
+  let scratch ← stackAlloc Scratch.SIZE
+  verify scratch pk ctx (payload.ptr + SIG64) msgLen payload.ptr
 
 def entrypoint (input : Ptr) : SolanaM Unit := do
   let (_, ix, _) ← Input.parse1 input
   SolanaM.require (ix.len >= 1) Err.invalidInstructionData
   let tag ← loadU8 ix.ptr 0
-  if tag == 0 then processWrite input
-  else if tag == 1 then processVerify input
-  else SolanaM.fail Err.invalidInstructionData
+  let args : LeanSVM.ByteSlice := { ptr := ix.ptr + 1, len := ix.len - 1 }
+  if tag == 0 then
+    let (buffer, authority, _, programId) ← Input.parse2 input
+    UploadBuffer.write buffer authority programId args BUFFER_MAGIC
+      SlhDsaError.writeOutOfBounds.err SlhDsaError.wrongAuthority.err
+  else if tag == 1 then
+    let (buffer, _, programId) ← Input.parse1 input
+    processVerify buffer programId args
+  else if tag == 2 then
+    let (buffer, authority, recipient, _, programId) ← Input.parse3 input
+    UploadBuffer.close buffer authority recipient programId BUFFER_MAGIC
+      SlhDsaError.wrongAuthority.err
+  else
+    SolanaM.fail Err.invalidInstructionData
 
 end SlhDsaProgram

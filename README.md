@@ -23,7 +23,7 @@ transaction against NIST's official test vectors.
 | | |
 | --- | --- |
 | **Specification** | FIPS 205 verification in Lean: 56 of 56 NIST ACVP vectors agree (SHA2-128s and SHA2-128f, pure and internal interfaces) |
-| **Program** | SLH-DSA-SHA2-128s, pure interface: 14 of 14 NIST vectors agree on chain, about 410,000 compute units per verification, 8.4 KB certified build |
+| **Program** | SLH-DSA-SHA2-128s, pure interface: 14 of 14 NIST vectors agree on chain, about 410,000 compute units per verification, 8.8 KB certified build |
 | **Compilation** | lean-svm's `--certify` passes; the certified build is the one deployed |
 | **Proof of equivalence** | Not started |
 
@@ -36,7 +36,7 @@ You need [elan](https://github.com/leanprover/elan) (Lean),
 repository:
 
 ```sh
-git clone -b feat/const-and-loop https://github.com/lgalabru/lean-svm ../lgalabru
+git clone -b feat/sdk-glue https://github.com/lgalabru/lean-svm ../lgalabru
 ```
 
 The vectors travel in v1 transactions
@@ -95,7 +95,9 @@ invalid vectors. That is the program rejecting them, as NIST expects;
 ### 3. The program on devnet
 
 The devnet RPC faucet is closed, so the throwaway payer needs devnet SOL from
-you: about 1.35 SOL, mostly rent for the 14 buffers.
+you: about 1.4 SOL while it runs, mostly rent for the 14 buffers. The runbook closes
+every buffer at the end, so all but the deployment (about 0.12 SOL) and the fees
+comes back.
 
 ```sh
 just fund-devnet    # prints the payer's address and balance; send SOL there, e.g. from faucet.solana.com
@@ -119,22 +121,22 @@ Program [`FZmae3vfzBdmYxymgStmhU8LvswumJcvPK6K4ciEW6L1`](https://explorer.solana
 
 | tcId | NIST case | NIST expects | On chain | Compute units |
 | ---: | --- | :---: | :---: | ---: |
-| [253](scripts/acvp/vectors/slh-dsa-sigver.json#L311) | invalid signature - too small | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/xJv4NMLkPxRrLBG5w8uznTh7fKPivmSLVnAJsW7wh3PTdpRc4XWeatR6T9rh2nWjD9AYdtcFdFkdqtmYzQoKwxk?cluster=devnet) | — |
-| [254](scripts/acvp/vectors/slh-dsa-sigver.json#L322) | modified signature - SIGHT | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/4nRHbjvWybgRPviB4q47feQ9uN6y6qNw33M4AfyrtU1EMx3VLzCcSXGQ3t1Uy12TACxrM9WUEHEqgvU1c4uUGRbd?cluster=devnet) | — |
-| [255](scripts/acvp/vectors/slh-dsa-sigver.json#L333) | modified signature - R | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/3LX2L3TCFgnRoqQ78wL5M7dd9j1XoYuJhWraHq2vrYJBDiNjVys3UjqHYJY9xAFqG99oNrvb94d7UcsHfrnXkqUz?cluster=devnet) | — |
-| [256](scripts/acvp/vectors/slh-dsa-sigver.json#L344) | modified message | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/4iC914dPrbw9fuwCkxV1cEMtzpn1secU9LUthzEZdajgoaFWkSSo77cJf9o7uUA6so649qk1MvZ4wA4giZwFE3Rk?cluster=devnet) | — |
-| [257](scripts/acvp/vectors/slh-dsa-sigver.json#L355) | invalid signature - too small | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/4caNR5RiZANh6RzW7w5v5M35wFFtKZfsmp59hbGQGqDpsnHTtnwBXzKGUMFCi97Uugj5BdoeU2R1HKkb1QLdpd8r?cluster=devnet) | — |
-| [258](scripts/acvp/vectors/slh-dsa-sigver.json#L366) | valid signature and message - signature should verify successfully | ✅ valid | [🟢 verified](https://explorer.solana.com/tx/9XsqRdW8U9t6wpdT2JoddFmKGEKWytuWBj2nu588CjoXfnc77URqK81T3FfRM6XVNYxNuCe3nLWnpGxTrSdsCj9?cluster=devnet) | [404,170](https://explorer.solana.com/tx/9XsqRdW8U9t6wpdT2JoddFmKGEKWytuWBj2nu588CjoXfnc77URqK81T3FfRM6XVNYxNuCe3nLWnpGxTrSdsCj9?cluster=devnet) |
-| [259](scripts/acvp/vectors/slh-dsa-sigver.json#L377) | modified signature - SIGFORS | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/4r1mCZJhQMQbHtAeH8GjXvRhD9VhxgGJctr6nDBPzFudqN7ojgb1fL5mKTcR2cUMGFcV3Si4vDyzHi4fPFtunt6L?cluster=devnet) | — |
-| [260](scripts/acvp/vectors/slh-dsa-sigver.json#L388) | invalid signature - too large | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/21cRZw8oK3rqWpWRGUiyJ5SFf1MF91BMbfNbKTM5HxSwkhcLp4hY9QTEm8MFd1v8skZQtH19UPDj5bBPTPiuuH6j?cluster=devnet) | — |
-| [261](scripts/acvp/vectors/slh-dsa-sigver.json#L399) | modified message | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/5Zc8U2dvreNPQHV1biReZbGXUHQdWBGGyasS7CCtxMSPZo6v5macZPprFMWshYFLr5fFfQi1rycMWFxguh87Vn7w?cluster=devnet) | — |
-| [262](scripts/acvp/vectors/slh-dsa-sigver.json#L410) | modified signature - R | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/3pYs37M6ihhijqESDH4AVdA8HPi2dkP16BQGHEMgwQKkahzBPp3uvsZLBobPgp57gq6k7tWDrDsG89jcpYgTNWsY?cluster=devnet) | — |
-| [263](scripts/acvp/vectors/slh-dsa-sigver.json#L421) | valid signature and message - signature should verify successfully | ✅ valid | [🟢 verified](https://explorer.solana.com/tx/4cB29DfpwR6WgnRLoJ3i3MnRka963SPmhP7dKngv1rr5tvG252bDBgPypy8QgZQL4pDLBNHXusJ9DfAEHqjciRNB?cluster=devnet) | [415,666](https://explorer.solana.com/tx/4cB29DfpwR6WgnRLoJ3i3MnRka963SPmhP7dKngv1rr5tvG252bDBgPypy8QgZQL4pDLBNHXusJ9DfAEHqjciRNB?cluster=devnet) |
-| [264](scripts/acvp/vectors/slh-dsa-sigver.json#L432) | invalid signature - too large | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/zvgmi4VbCnZVDgpLFykVfrdJSEt9B6TJ8guYM7k5r4uRCcFXriDjKnEcvwt1segD4bQAhSQuQGKWCBF1CGtm2SJ?cluster=devnet) | — |
-| [265](scripts/acvp/vectors/slh-dsa-sigver.json#L443) | modified signature - SIGHT | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/3ZndPTSH8fRVpkyFbhS4DbJdzwZc631gGBcu4YyLTE6EqzsBsF46bN4aMfyNj5aWvHyWGsbqoGwihtD8Tgz15RWG?cluster=devnet) | — |
-| [266](scripts/acvp/vectors/slh-dsa-sigver.json#L454) | modified signature - SIGFORS | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/63UTvcG9iQo4qdQy1DNMcBPvisHhVHeXVr9nPk2SzuvyyGsm7GskP5kKioDKx8zSKKxxSjUkXhYhpKCZqonaVhUt?cluster=devnet) | — |
-| — | A write past the end of the buffer | ❌ refused | [🔴 refused](https://explorer.solana.com/tx/26Db8kELcVG9UTStz8QmTkztX3N6DCZ9mQKDVqLzZ89xmAJdjRoaaPmotGU7EEK2DQneFUXaeBDQQaNrrgbkpiMy?cluster=devnet) | — |
-| — | A write by a key that is not the buffer's authority | ❌ refused | [🔴 refused](https://explorer.solana.com/tx/ErDSXkqptyx6KCU9ZNFp4N5eKboBH3bKYjDXUCgQ5Usb6ERfh4xcBfF3pGjThMQejQsY3XzD9VZ7PANPS2daEgQ?cluster=devnet) | — |
+| [253](scripts/acvp/vectors/slh-dsa-sigver.json#L311) | invalid signature - too small | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/4MqGCvV7kawuMgDZd7rNX3Qedvd7bnyR42NaHeY1T3PwiwDVkQKYK3bXu6szupZHLbQU9AQEGep15AUCWaT6VfJa?cluster=devnet) | — |
+| [254](scripts/acvp/vectors/slh-dsa-sigver.json#L322) | modified signature - SIGHT | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/4CgQSuM4JPhid5vuqvDoSRv2HuCUwmnRWKQEdKKD52GAtbYc6EuTEifpLq78zun2rFKxqoT18zVebFeASKMps3sp?cluster=devnet) | — |
+| [255](scripts/acvp/vectors/slh-dsa-sigver.json#L333) | modified signature - R | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/5rGf2sjGLntoZTWAKbModLqWd5ZuPnF9dQHdqfahLLakhd9LRWN72aeGcX779or7ZBQ28363ka58V38K76CUgkK2?cluster=devnet) | — |
+| [256](scripts/acvp/vectors/slh-dsa-sigver.json#L344) | modified message | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/5TCaQdW47JaGDd7v2h4PmEn2qa1ghT8R7DzKMSJ6Fjcn7EaX9feMAZeKx9RpXJ9eTRTjXfftNWv8fcggzMP6cxKi?cluster=devnet) | — |
+| [257](scripts/acvp/vectors/slh-dsa-sigver.json#L355) | invalid signature - too small | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/ogKwhujBz36fPpUFFpGawrMRxB2eXZUJrd72ZVoP9mKgwbR5sU5oQabVhnSMe6A6RDZN4qjLikdAULLAcphQKyS?cluster=devnet) | — |
+| [258](scripts/acvp/vectors/slh-dsa-sigver.json#L366) | valid signature and message - signature should verify successfully | ✅ valid | [🟢 verified](https://explorer.solana.com/tx/5CJdpqCmnsFkCykLf6iUJcnGrwwiF1hsQsAZFqD1SEm1eTBX241U9WLwdRDZvc1BHDevfsE6ZFTMbiNgde7r7Rp2?cluster=devnet) | [404,188](https://explorer.solana.com/tx/5CJdpqCmnsFkCykLf6iUJcnGrwwiF1hsQsAZFqD1SEm1eTBX241U9WLwdRDZvc1BHDevfsE6ZFTMbiNgde7r7Rp2?cluster=devnet) |
+| [259](scripts/acvp/vectors/slh-dsa-sigver.json#L377) | modified signature - SIGFORS | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/muM7HtRtCxvseHSJdpRkKfAhSf593xnNSyecJAerakZ5vJcE5wEWrtehp4HHwsd9c8oJ8X7yTJm1FZSFjsGWPtb?cluster=devnet) | — |
+| [260](scripts/acvp/vectors/slh-dsa-sigver.json#L388) | invalid signature - too large | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/CKctSPaL6E41FzuaZ5EnhFvmH9mrUgyGevPyLhYxqyb34a1mX6yDtyZteRCsDv8kr9AdQPs5g5e6TiGgscHyz2n?cluster=devnet) | — |
+| [261](scripts/acvp/vectors/slh-dsa-sigver.json#L399) | modified message | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/5T3hQnrszCHYrntCg2K3QVpfYTznErT1hpqC4hQiF3NrrtLhg9eoiP2Q2qhdNVWDB5LkkaSJ1Fro3ymsAYDtQ8M1?cluster=devnet) | — |
+| [262](scripts/acvp/vectors/slh-dsa-sigver.json#L410) | modified signature - R | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/2wvfVKNYjsYcs9vLGkwDdyFvQufjoWci9ui7fkUUejFZEd7AkbywmgdNNFK2m6xYwkp54cHnnAhHjCBHeiCHULj5?cluster=devnet) | — |
+| [263](scripts/acvp/vectors/slh-dsa-sigver.json#L421) | valid signature and message - signature should verify successfully | ✅ valid | [🟢 verified](https://explorer.solana.com/tx/2ukJhJSL6sT7DBnBgTDqEdNHj8hcAUscJ6arCWUHdqSbgmtXudP9CzKY84tFfFNVrUSqdwDiknMJoivNbi1icv2L?cluster=devnet) | [415,684](https://explorer.solana.com/tx/2ukJhJSL6sT7DBnBgTDqEdNHj8hcAUscJ6arCWUHdqSbgmtXudP9CzKY84tFfFNVrUSqdwDiknMJoivNbi1icv2L?cluster=devnet) |
+| [264](scripts/acvp/vectors/slh-dsa-sigver.json#L432) | invalid signature - too large | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/3YUkhvVerJrxkp9xBwNgrc9JTwfoJdo4f7Cek7ywAPk2czu2JdPBcU6AeVvT5Hjtee91ydAUd5QbKXLPb6y4NTtK?cluster=devnet) | — |
+| [265](scripts/acvp/vectors/slh-dsa-sigver.json#L443) | modified signature - SIGHT | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/2pCP9uHpEd61wMw1YY5gbqPssKqhZ8EzSsAmeAnkaiZzUNAgYWDYbTsjapqwveHptQGeH7L9uk9qHXWcDrawyUFC?cluster=devnet) | — |
+| [266](scripts/acvp/vectors/slh-dsa-sigver.json#L454) | modified signature - SIGFORS | ❌ invalid | [🔴 rejected](https://explorer.solana.com/tx/3bMoTrYvSedNwpn6QE4e7TextHbwJJtXyszxHq3WrEtnWGeek8JvuzU2UsJu4bG4bydBoqPNxVSeb5MCKA5S6wdi?cluster=devnet) | — |
+| — | A write past the end of the buffer | ❌ refused | [🔴 refused](https://explorer.solana.com/tx/Uwtk9ED29PtfzhGctnX7VtgQJsJ4tRTEmjmb3KoyxRbhBQg34HF58BeumwW4WCNucqxipnp7seFvZaUMeRJYP8t?cluster=devnet) | — |
+| — | A write by a key that is not the buffer's authority | ❌ refused | [🔴 refused](https://explorer.solana.com/tx/2vSoKbEan14CxGtSHB83R4eWyhbvL9hVoxT8uPxDbo22AjB1KPu6xDzbfMYGmJhxHdzo9Sz2s6jLoyqQeSbrddnT?cluster=devnet) | — |
 <!-- acvp:results end -->
 
 ## How it works
@@ -157,6 +159,12 @@ flowchart LR
 - **Verify** `[1][pk: 32][context length][context][signature length: u16][message length: u32]`
   runs FIPS 205's `slh_verify` (Algorithm 24) over the buffer and fails with
   `invalidSignature` if the signature does not hold.
+- **Close** `[2]` returns the buffer's rent to a recipient. Only the buffer's
+  authority may close it.
+
+The buffer handling (`Write`, reading the payload, `Close`), the byte helpers, the
+error codes and the scratch layout come from lean-svm's SDK (`LeanSVM.Sdk`), so the
+program itself is the FIPS 205 algorithms.
 
 The program in
 [`packages/slh-dsa-program`](packages/slh-dsa-program/README.md) mirrors the

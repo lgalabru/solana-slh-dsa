@@ -19,6 +19,9 @@ After the vectors, two writes that the buffer must refuse, also sent without pre
 the end of a buffer (`writeOutOfBounds`) and one by a key that is not the buffer's authority
 (`wrongAuthority`), outputs `rule_out_of_bounds` and `rule_wrong_authority`.
 
+Last, each buffer is closed (`Close`, outputs `close_<tcId>`), returning its rent to the payer:
+without it, a devnet run leaves about 1.2 SOL locked in buffers.
+
 `check.py` then compares each landed transaction with the expected outcome.
 
 Usage: runbook.py <slh-dsa-sigver.json> <program-keypair.json> <payer-keypair.json> <intruder-keypair.json> <out-dir>
@@ -39,6 +42,7 @@ PARAMETER_SET = "SLH-DSA-SHA2-128s"
 INTERFACE = "pure"
 TAG_WRITE = 0
 TAG_VERIFY = 1
+TAG_CLOSE = 2
 PAYLOAD_OFFSET = 40
 # Payload bytes per v1 transaction, within its 4,096-byte limit. A `Write` transaction spends about
 # 215 bytes on its signature, header, three keys and instruction framing, leaving 3,881; the first
@@ -170,6 +174,38 @@ def buffer_address(vector: dict, owner: bytes, payer_key: bytes, nonce: str) -> 
     seed = f"slh-dsa-{nonce}-{vector['tcId']}".encode()
     assert len(seed) <= 32, "Solana seeds are at most 32 bytes"
     return literal_pubkey(address_with_seed(payer_key, seed, owner))
+
+
+def close_block(vector: dict, owner: bytes, payer_key: bytes, nonce: str, payers: "List[str]",
+                after: "List[str]") -> str:
+    """Close the vector's buffer, the payer being both its authority and the recipient."""
+    tc = vector["tcId"]
+    buffer = buffer_address(vector, owner, payer_key, nonce)
+    name = f"payer_close_{tc}"
+    payers.append(name)
+    # The payer appears twice, as authority and as recipient: the runtime passes the second as a
+    # duplicate of the first, which `Close` accepts.
+    instruction = program_instruction(bytes([TAG_CLOSE]), True, name).replace("{buffer}", buffer)
+    instruction = instruction.replace("\n    }\n", f"""
+        account {{
+            public_key = signer.{name}.public_key
+            is_writable = true
+        }}
+    }}
+""", 1)
+    return f"""
+action "close_{tc}" "svm::process_instructions" {{
+    description = "tcId {tc}: close the buffer, returning its rent"
+{instruction}    signers = [signer.{name}]
+    transaction_version = "{TRANSACTION_VERSION}"
+    commitment_level = "{COMMITMENT_LEVEL}"
+    depends_on = [{", ".join(f"action.{a}" for a in after)}]
+}}
+
+output "close_{tc}" {{
+    value = action.close_{tc}.signature
+}}
+"""
 
 
 def rules_block(vector: dict, owner: bytes, payer_key: bytes, nonce: str, payers: "List[str]") -> str:
@@ -340,6 +376,15 @@ def main() -> int:
         for vector in vectors:
             handle.write(vector_block(vector, owner, payer_key, nonce, payers))
         handle.write(rules_block(vectors[-1], owner, payer_key, nonce, payers))
+        handle.write("\n################################################################\n"
+                     "# Close every buffer, returning its rent\n"
+                     "################################################################\n")
+        for vector in vectors[:-1]:
+            handle.write(close_block(vector, owner, payer_key, nonce, payers,
+                                     [f"verify_{vector['tcId']}"]))
+        # The rules write to the last buffer, so it closes after them.
+        handle.write(close_block(vectors[-1], owner, payer_key, nonce, payers,
+                                 ["rule_out_of_bounds", "rule_wrong_authority"]))
     for environment in ENVIRONMENTS:
         with open(os.path.join(out_dir, f"fund.{environment}.tx"), "w") as handle:
             handle.write(fund_block(environment, payer_key, intruder_key))

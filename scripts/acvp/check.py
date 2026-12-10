@@ -154,6 +154,20 @@ def check_rules(outputs: dict, url: str, cluster: Cluster):
     return failures, rows
 
 
+def check_closes(vectors: list, outputs: dict, url: str) -> int:
+    """Every buffer must close: its rent goes back to the payer."""
+    failures = 0
+    for vector in vectors:
+        name = f"close_{vector['tcId']}"
+        entry = outputs.get(name)
+        error, _, problem = fetch_error(url, entry["value"]) if entry else (None, None, "no output")
+        if problem is not None or error is not None:
+            failures += 1
+            print(f"FAIL {name}: expected success, got {problem or error}", file=sys.stderr)
+    print(f"{len(vectors) - failures}/{len(vectors)} buffers closed")
+    return failures
+
+
 def splice_results(readme_path: str, rows: list, cluster: Cluster, program_id: str) -> None:
     with open(readme_path) as handle:
         text = handle.read()
@@ -192,6 +206,7 @@ def main() -> int:
     print(f"{len(vectors) - failures}/{len(vectors)} {PARAMETER_SET} ACVP vectors agree with NIST "
           f"on {cluster} ({valid} valid)")
     rule_failures, rule_rows = check_rules(outputs, url, cluster)
+    rule_failures += check_closes(vectors, outputs, url)
     if arguments.readme:
         # Only a fully agreeing run is published.
         if failures or rule_failures:
