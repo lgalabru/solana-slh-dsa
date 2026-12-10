@@ -111,8 +111,10 @@ the vectors.
 
 ## Trade-offs and gaps
 
-- **No proof yet** that the program computes `SlhDsa.verify`; agreement rests on 14 vectors, 2
-  of them valid ([trust boundary](../../packages/slh-dsa-program/TRUST.md)).
+- **No complete proof yet** that the program computes `SlhDsa.verify`; agreement rests on 14
+  vectors, 2 of them valid ([trust boundary](../../packages/slh-dsa-program/TRUST.md)). The
+  proof is under way, layer by layer: the tweakable hash `F` is proved
+  ([RFD 0003](../rfd/0003-program-equals-specification.md)).
 - **One parameter set on chain**, and no pre-hash interface ([RFD 0001](../rfd/0001-prehash-and-parameter-sets.md)).
 - **Per-instruction accounts are parsed by hand** in the entrypoint; lean-svm's `svm_accounts`
   assumes one account list per program ([RFD 0002](../rfd/0002-lean-svm-anchor-gaps.md)).

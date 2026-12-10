@@ -25,7 +25,7 @@ transaction against NIST's official test vectors.
 | **Specification** | FIPS 205 verification in Lean: 56 of 56 NIST ACVP vectors agree (SHA2-128s and SHA2-128f, pure and internal interfaces) |
 | **Program** | SLH-DSA-SHA2-128s, pure interface: 14 of 14 NIST vectors agree on chain, about 410,000 compute units per verification, 8.8 KB certified build |
 | **Compilation** | lean-svm's `--certify` passes; the certified build is the one deployed |
-| **Proof of equivalence** | Not started |
+| **Proof of equivalence** | In progress: memory lemmas and `F` (`tweak1` computes FIPS 205's `thash`) proved in the kernel; addresses, loops, trees and the instruction to go ([RFD 0003](docs/rfd/0003-program-equals-specification.md)) |
 
 ## Run it
 
@@ -178,6 +178,7 @@ where every definition maps to a numbered algorithm in FIPS 205
 | --- | --- |
 | [`packages/slh-dsa-spec/`](packages/slh-dsa-spec/README.md) | `SlhDsa`: FIPS 205 verification over bytes; `SlhDsaTest`: the ACVP runner; source notes |
 | [`packages/slh-dsa-program/`](packages/slh-dsa-program/README.md) | `SlhDsaProgram`: the on-chain program and its trust boundary |
+| [`packages/slh-dsa-proof/`](packages/slh-dsa-proof/README.md) | `SlhDsaProof`: proofs that the program computes the specification |
 | [`runbooks/`](runbooks/README.md) | Surfpool runbooks: deploy the program, send it NIST's vectors |
 | [`scripts/acvp/`](scripts/acvp/README.md) | NIST's vectors, pinned by commit and hash, and the scripts that select them, turn them into a runbook and check the results |
 | [`docs/`](docs/README.md) | Design records |

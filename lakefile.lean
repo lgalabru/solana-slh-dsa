@@ -9,6 +9,7 @@ library's sources live under `packages/`:
 
 * `slh-dsa-spec`: the FIPS 205 verification algorithms over bytes, and their ACVP tests.
 * `slh-dsa-program`: the on-chain program, compiled to sBPF by lean-svm.
+* `slh-dsa-proof`: proofs that the program computes the specification.
 
 lean-svm is the `lgalabru` fork, checked out next to this repository during development.
 -/
@@ -35,6 +36,12 @@ lean_lib SlhDsaProgram where
   srcDir := "packages/slh-dsa-program"
   roots := #[`SlhDsaProgram]
   globs := #[.andSubmodules `SlhDsaProgram]
+
+@[default_target]
+lean_lib SlhDsaProof where
+  srcDir := "packages/slh-dsa-proof"
+  roots := #[`SlhDsaProof]
+  globs := #[.andSubmodules `SlhDsaProof]
 
 /-- Runs the specification against NIST's ACVP vectors: `lake exe slh-dsa-acvp [vectors.json]`. -/
 @[default_target]

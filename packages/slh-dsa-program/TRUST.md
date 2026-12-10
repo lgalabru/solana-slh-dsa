@@ -17,8 +17,9 @@ What a successful `Verify` means, and what it rests on.
 
 ## What is not yet proved
 
-- **The program computes `SlhDsa.verify`.** There is no proof yet. Agreement rests on the 14
-  on-chain vectors, only 2 of them valid. The compiler certificates cover the compiler, not the
+- **The program computes `SlhDsa.verify`.** There is no complete proof yet. Agreement rests on
+  the 14 on-chain vectors, only 2 of them valid. The proof is under way in
+  [`slh-dsa-proof`](../slh-dsa-proof/README.md): so far, that `tweak1` computes FIPS 205's `F`. The compiler certificates cover the compiler, not the
   program's logic.
 - **The Lean front end.** lean-svm's first step, from Lean to its IR, is trusted.
 - **The runtime.** A Surfpool surfnet (Surfpool 1.6.1, Agave 4.3.2 runtime) stands in for the
