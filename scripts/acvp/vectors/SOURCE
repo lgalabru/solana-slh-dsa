@@ -1,0 +1,11 @@
+scripts/acvp/vectors/slh-dsa-sigver.json holds NIST's official SLH-DSA signature-verification test vectors
+for SLH-DSA-SHA2-128s and SLH-DSA-SHA2-128f, pure (slh_verify) and internal
+(slh_verify_internal) interfaces.
+
+  publisher:  NIST, Automated Cryptographic Validation Protocol (ACVP)
+  repository: https://github.com/usnistgov/ACVP-Server
+  commit:     c719d09ba78c58c8a2083f0967c23fafb2e088bc
+  file:       gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json
+  sha256:     fc63f0985992bad1e68d24a74b3eec2b82199b4a94b06ba7195b61c44ec092d0
+
+Regenerate: python3 scripts/acvp/extract.py <internalProjection.json> scripts/acvp/vectors/slh-dsa-sigver.json

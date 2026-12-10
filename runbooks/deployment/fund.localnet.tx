@@ -1,0 +1,9 @@
+// The payer is a throwaway key (`build/payer-keypair.json`), so fund it with a surfnet cheatcode
+// rather than relying on the surfnet's genesis airdrop, which goes to another key. On devnet,
+// `just fund-devnet` airdrops to it instead, and this file is not loaded.
+action "fund_payer" "svm::setup_surfnet" {
+    set_account {
+        public_key = signer.payer.public_key
+        lamports = 1000000000000
+    }
+}

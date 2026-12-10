@@ -1,0 +1,2 @@
+# Keep the helper scripts out of GitHub's language statistics: the project is Lean.
+scripts/** linguist-vendored

@@ -1,0 +1,35 @@
+################################################################
+# Deploy the SLH-DSA verifier
+################################################################
+
+addon "svm" {
+    rpc_api_url = input.rpc_api_url
+    network_id = input.network_id
+}
+
+// The program is written in Lean and compiled to sBPF by lean-svm, not built by cargo, so every
+// artifact path is given: `just program` writes the certified build and its program keypair to
+// `build/`. There is no IDL.
+variable "slh_dsa" {
+    value = svm::get_program_from_native_project(
+        "slh_dsa",
+        "build/slh_dsa-keypair.json",
+        null,
+        "build/slh_dsa.cert.so"
+    )
+}
+
+action "deploy_slh_dsa" "svm::deploy_program" {
+    description = "Deploy the SLH-DSA-SHA2-128s verifier"
+    program = variable.slh_dsa
+    authority = signer.authority
+    payer = signer.payer
+    // The signer takes its blockhash at this commitment (txtx's default is `processed`). On a
+    // load-balanced RPC such as devnet's, a processed blockhash may be unknown to the node that
+    // simulates the transaction, which then fails with "Blockhash not found".
+    commitment_level = "confirmed"
+}
+
+output "program_id" {
+    value = variable.slh_dsa.program_id
+}

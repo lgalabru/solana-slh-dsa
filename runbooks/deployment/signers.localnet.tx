@@ -1,0 +1,10 @@
+// A throwaway key made by `just program`, funded by the `fund_payer` cheatcode; never a real wallet.
+signer "payer" "svm::secret_key" {
+    description = "Pays for the deployment"
+    keypair_json = "build/payer-keypair.json"
+}
+
+signer "authority" "svm::secret_key" {
+    description = "Upgrade authority of the deployed program"
+    keypair_json = "build/payer-keypair.json"
+}
