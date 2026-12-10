@@ -105,16 +105,25 @@ creation, then up to 3,800).
   steps, register allocation and code generation).
 - **In the kernel:** every size the program uses is tied to `SHA2_128s` by `svm_const`; the
   derived lengths of both parameter sets are pinned to FIPS 205's table.
+- **Equivalence, in the kernel:** `SlhDsaProof.processVerify_spec` proves that `Verify`
+  succeeds exactly when `SlhDsa.verify SHA2_128s` accepts, for every input, against lean-svm's
+  model of memory and `sol_sha256`. The proof is built bottom up: memory and stores, the
+  tweakable hashes, the address setters, the WOTS+ chains and digits, the Merkle climb, XMSS,
+  the hypertree, FORS, `H_msg`, then `verify` and the instruction. Each layer states the bytes it
+  writes and a frame for everything else, so the layers compose. A `#guard_msgs` test fails the
+  build if either theorem depends on any axiom beyond `propext`, `Classical.choice` and
+  `Quot.sound`. The design and what was learned are in
+  [RFD 0003](../rfd/0003-program-equals-specification.md).
 
 `just vectors` re-fetches NIST's file at the pinned commit, checks its SHA-256, and regenerates
 the vectors.
 
 ## Trade-offs and gaps
 
-- **No complete proof yet** that the program computes `SlhDsa.verify`; agreement rests on 14
-  vectors, 2 of them valid ([trust boundary](../../packages/slh-dsa-program/TRUST.md)). The
-  proof is under way, layer by layer: the tweakable hash `F` is proved
-  ([RFD 0003](../rfd/0003-program-equals-specification.md)).
+- **The proof is relative to lean-svm's model** of memory and `sol_sha256`, and lean-svm's
+  front end from Lean to its IR is trusted ([trust boundary](../../packages/slh-dsa-program/TRUST.md)).
+  The buffer and instruction-data checks before verification are hypotheses of the theorem,
+  not part of it.
 - **One parameter set on chain**, and no pre-hash interface ([RFD 0001](../rfd/0001-prehash-and-parameter-sets.md)).
 - **Per-instruction accounts are parsed by hand** in the entrypoint; lean-svm's `svm_accounts`
   assumes one account list per program ([RFD 0002](../rfd/0002-lean-svm-anchor-gaps.md)).

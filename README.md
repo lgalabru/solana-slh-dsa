@@ -16,8 +16,9 @@ transaction against NIST's official test vectors.
 > [!IMPORTANT]
 > This repository is purely experimental: a study of what Lean and lean-svm can
 > do, not a product. Do not use it, deploy it to mainnet, or build on it. It has
-> not been audited, nothing proves that the program computes the specification,
-> its interfaces will change without notice, and it is provided "as is", without
+> not been audited. The proof that the program computes the specification rests
+> on lean-svm's model of the Solana runtime and on its trusted front end. Its
+> interfaces will change without notice, and it is provided "as is", without
 > warranties of any kind. See [what is and is not established](packages/slh-dsa-program/TRUST.md).
 
 | | |
@@ -25,7 +26,7 @@ transaction against NIST's official test vectors.
 | **Specification** | FIPS 205 verification in Lean: 56 of 56 NIST ACVP vectors agree (SHA2-128s and SHA2-128f, pure and internal interfaces) |
 | **Program** | SLH-DSA-SHA2-128s, pure interface: 14 of 14 NIST vectors agree on chain, about 410,000 compute units per verification, 8.8 KB certified build |
 | **Compilation** | lean-svm's `--certify` passes; the certified build is the one deployed |
-| **Proof of equivalence** | In progress: memory lemmas and `F` (`tweak1` computes FIPS 205's `thash`) proved in the kernel; addresses, loops, trees and the instruction to go ([RFD 0003](docs/rfd/0003-program-equals-specification.md)) |
+| **Proof of equivalence** | Proved in the kernel: the `Verify` instruction succeeds exactly when `SlhDsa.verify` accepts, for every input ([`slh-dsa-proof`](packages/slh-dsa-proof/README.md), [what it rests on](packages/slh-dsa-program/TRUST.md#what-the-proof-rests-on)) |
 
 ## Run it
 

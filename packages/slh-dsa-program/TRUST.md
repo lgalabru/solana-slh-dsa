@@ -14,20 +14,39 @@ What a successful `Verify` means, and what it rests on.
   allocation and code generation preserve the Lean program's behavior.
 - **In the kernel.** Every size the program uses is a literal tied to `SlhDsa.SHA2_128s` by a
   theorem `svm_const` generates (`NAME.toNat_eq`).
+- **The program computes the specification, in the kernel.** `SlhDsaProof.processVerify_spec`
+  ([`slh-dsa-proof`](../slh-dsa-proof/README.md)): for a buffer the program accepts and
+  well-formed instruction data, `Verify` succeeds exactly when `SlhDsa.verify SHA2_128s` accepts
+  the public key, context, signature and message it reads, and otherwise fails with
+  `invalidSignature`. It covers every input, not 14 vectors, and depends only on Lean's standard
+  axioms. `SlhDsaProof.verify_spec` is the same statement for the verification itself.
 
-## What is not yet proved
+## What the proof rests on
 
-- **The program computes `SlhDsa.verify`.** There is no complete proof yet. Agreement rests on
-  the 14 on-chain vectors, only 2 of them valid. The proof is under way in
-  [`slh-dsa-proof`](../slh-dsa-proof/README.md): so far, that `tweak1` computes FIPS 205's `F`. The compiler certificates cover the compiler, not the
-  program's logic.
-- **The Lean front end.** lean-svm's first step, from Lean to its IR, is trusted.
-- **The runtime.** A Surfpool surfnet (Surfpool 1.6.1, Agave 4.3.2 runtime) stands in for the
-  validator; the program has not run on a cluster.
+The chain from FIPS 205 to the deployed bytes has three links; the middle one is trusted.
+
+1. **FIPS 205 to `SlhDsa.Spec`:** a line-by-line transcription, checked against NIST's 56 ACVP
+   vectors ([source notes](../slh-dsa-spec/source-notes/fips-205.md)). A reviewer reads it.
+2. **`SlhDsa.Spec` to the Lean program:** proved (above), against lean-svm's model of the
+   machine:
+   - **Memory** is a byte map, and loads and stores read and write it as `SvmState` says.
+   - **`sol_sha256`** computes `LeanSVM.Sha256.hash` of the ranges its descriptors name
+     (`sysSha256_spec`). That function is itself checked against NIST's SHA-256 vectors, not
+     proved equal to the syscall.
+3. **The Lean program to sBPF:** lean-svm's `--certify` checks lowering, optimization, register
+   allocation and code generation. **The front end, from Lean to lean-svm's IR, is trusted.**
+
+The proof also takes as given what lies outside `processVerify`:
+- **The buffer check:** `UploadBuffer.payload` accepted the buffer.
+- **The instruction data:** it is well formed (`PK`, the context length and context, the two
+  lengths), and the signature and message fit in the payload.
+- **The memory map:** the stack frame `stackAlloc` returns is aligned and does not overlap the
+  instruction data or the buffer. That holds in Solana's memory map, where the stack, the input
+  region and account data are separate regions.
 
 ## Assumptions
 
-- `sol_sha256` computes SHA-256 as lean-svm models it (`LeanSVM.Sha256.hash`).
+- The runtime matches lean-svm's model: tested on a Surfpool surfnet and on devnet, not proved.
 - The buffer's creator writes to it in the transaction that creates it (see the README).
 
 ## Limits
@@ -36,7 +55,7 @@ What a successful `Verify` means, and what it rests on.
 - **Signature length:** read as `u16`; anything but 7,856 is refused as invalid.
 - **Message length:** read as `u32`; the message must fit in the buffer, so in practice it is
   bounded by the 10 MiB account limit. Hashing costs about one CU per two bytes.
-- **Compute:** 404,290 and 415,786 CU on the two valid vectors. Cost varies with the
+- **Compute:** 404,188 and 415,684 CU on the two valid vectors. Cost varies with the
   signature, since WOTS+ chain lengths depend on the digest. In the worst case each of the 7
   layers hashes 510 chain steps instead of about 262 on average, which puts the estimate near
   700,000 CU (not measured), within the 1.4 million per-transaction limit.

@@ -11,6 +11,22 @@ open LeanSVM LeanSVM.Verify
 
 namespace SlhDsaProof
 
+/-- The `else` branch of a dependent `if` whose condition is false. -/
+theorem dite_neg' {c : Prop} [Decidable c] {α : Sort _} {t : c → α} {e : ¬ c → α} (h : ¬ c) :
+    dite c t e = e h := by simp [h]
+
+/-- The `then` branch of a dependent `if` whose condition is true. -/
+theorem dite_pos' {c : Prop} [Decidable c] {α : Sort _} {t : c → α} {e : ¬ c → α} (h : c) :
+    dite c t e = t h := by simp [h]
+
+/-- The `else` branch of an `if` whose condition is false. -/
+theorem ite_neg' {c : Prop} [Decidable c] {α : Sort _} {t e : α} (h : ¬ c) : ite c t e = e := by
+  simp [h]
+
+/-- The `then` branch of an `if` whose condition is true. -/
+theorem ite_pos' {c : Prop} [Decidable c] {α : Sort _} {t e : α} (h : c) : ite c t e = t := by
+  simp [h]
+
 theorem u64_self_eq_add (a k : UInt64) : (a = a + k) = (k = 0) := by
   apply propext; constructor
   · intro h

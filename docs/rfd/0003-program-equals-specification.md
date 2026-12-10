@@ -1,6 +1,6 @@
 # RFD 0003: Proving the program computes the specification
 
-State: discussion
+State: adopted ([ADR 0001](../adr/0001-onchain-verifier.md))
 Authors: Ludo Galabru · Started: 2026-12-10
 
 ## Problem
@@ -21,12 +21,17 @@ Bottom up, each layer stated against `SlhDsa.Spec` and proved in `packages/slh-d
 
 | Layer | Program | Specification | State |
 |---|---|---|---|
-| 0. Memory | `copy16`, word reads and writes, `readBytes` | bytes | Done: `SlhDsaProof.Memory` |
-| 1. Tweakable hashes | `tweak1` | `thash` (`F`, `T_ℓ`) | `tweak1` done: `SlhDsaProof.tweak1_spec`; `tweak2` (`H`) open |
-| 2. Addresses | `setLayerAddress` … `setWord3` | `Adrs` field updates, then `Adrs.compress` | Open |
-| 3. Loops | `chain`, `climb`, `messageDigits`, `checksum` | `chain`, `climb`, `wotsDigits` | Open |
-| 4. Trees | `wotsPkFromSig`, `xmssPkFromSig`, `htLayers`, `forsRoots` | Algorithms 8, 11, 13, 17 | Open |
-| 5. Instruction | `hMsg`, `verify`, `processVerify` | `hMsg`, `verifyInternal`, `verify` | Open |
+| Layer | Program | Specification | Module |
+|---|---|---|---|
+| 0. Memory | stores, word copies, `readBytes`, frames (`Changes`), big-endian loads | bytes, `toInt`, `base2b`, `chunks` | `Memory`, `Frame`, `Store`, `Loads`, `Bytes`, `Lists` |
+| 1. Tweakable hashes | `tweak1`, `tweak2`, `copy16` | `thash` (`F`, `H`, `T_ℓ`) | `Hash`, `Steps` |
+| 2. Addresses | `setLayerAddress` … `setWord3`, `setTypeAndClear` | `Adrs` updates, `Adrs.compress` | `Address` |
+| 3. WOTS+ | `chain`, `messageDigits`, `checksum`, `chainAll`, `wotsPkFromSig` | `chain`, `wotsDigits`, Algorithm 8 | `Wots` |
+| 4. Trees | `climb`, `xmssPkFromSig`, `htLayers`, `forsIndex`, `forsRoots` | `climb`, Algorithms 11, 13, 17 | `Tree` |
+| 5. Digest and instruction | `hMsg`, `verify`, `processVerify` | `hMsg`, `verifyInternal`, `verify` | `Message`, `Verify` |
+
+All layers are proved. The top theorems are `SlhDsaProof.verify_spec` and
+`SlhDsaProof.processVerify_spec`.
 
 The invariant that threads through the layers is `PrefixHolds s scratch seed adrs`: the scratch
 prefix holds `PK.seed ‖ toByte(0, 48) ‖ ADRSc` for the current address, and slice descriptor 0
@@ -38,16 +43,9 @@ signature in the buffer, the digest, the values the loops have not reached yet.
 
 ## Open questions
 
-- **Loops.** `svm_for` unfolds to well-founded recursion. Does lean-svm's `LoopAuto` tactics fit
-  these loops, or is induction on the counter simpler? `chain` settles it: it is the smallest loop.
-- **The digits.** The spec computes `base_2b` in closed form (`toInt X / 2^… % 2^b`); the program
-  reads nibbles and 12-bit fields. Equal for the lengths used; the proof needs `toInt` of a
-  byte list, done once.
-- **Abort cases.** Every `require` in `processVerify` must map to `verify` returning false or to
-  an input the spec does not accept (wrong lengths). Which ones are interface checks outside the
-  spec, and stated as preconditions instead?
-- **Effort.** Layer 1 took one session, most of it on the memory lemmas (now reusable). The
-  loops and trees are the bulk; an estimate waits for `chain`.
+Settled; see "What we learned". What remains open is outside this RFD: proving lean-svm's front
+end, and modelling the entrypoint's input parsing so the buffer and instruction-data checks
+become part of the theorem rather than its hypotheses.
 
 ## Risks
 
@@ -60,6 +58,32 @@ signature in the buffer, the digest, the values the loops have not reached yet.
 
 ## What we learned
 
+- 2026-12-10, the rest of the layers, to `processVerify_spec`:
+  - **Frames made the layers compose.** Every step is stated as "these scratch offsets may
+    change" (`Changes S W s s'`) plus the bytes it leaves. A loop's frame is the union of its
+    body's, and a caller reads anything outside it unchanged. Signature, key and message bytes
+    sit outside the scratch, so no step can touch them.
+  - **Loops are induction on the remaining count.** `svm_for` unfolds to `if j < bound then … else
+    pure ()`; each loop lemma is proved by induction on `bound − j`, generalizing over the state.
+    lean-svm's loop tactics were not needed.
+  - **The specification's folds needed a bridge, the program's loops did not.** The hypertree in
+    the specification folds over `zipIdx` of `chunks`; an explicit recursion (`htLoop`) that
+    matches the program was proved equal to it once (`htVerify_eq`). The other folds matched the
+    program's loops directly, after a `chunks` lemma (`chunks_readBytes`).
+  - **Closed forms over `toInt`.** One window lemma (`toInt_window`) gave the WOTS+ nibbles, the
+    checksum digits, the FORS 12-bit indices and the tree and leaf indices.
+  - **Where the program writes arbitrary bytes, the proof quantifies over them.** The address
+    bytes are uninitialized when `verify` first builds the prefix; `toByte_toInt` reads any 22
+    bytes as the compressed form of some address (`adrsOf`), and the setters overwrite every
+    field before the first hash.
+  - **Abort cases.** A signature of the wrong length is refused by both the program and
+    `verifyInternal` (`verify_wrong_length`). The buffer and instruction-data checks are
+    interface checks with no counterpart in FIPS 205, so they are hypotheses.
+  - **No Mathlib.** Core `omega`, `simp` and a few hand rewrites sufficed; `ring` and `nlinarith`
+    would have shortened the byte arithmetic, at the cost of a large dependency.
+  - **Size.** About 3,100 lines of proof, all of it kernel-checked with no `sorry`,
+    `native_decide` or `bv_decide`.
+
 - 2026-12-10, layer 0 and `tweak1`:
   - lean-svm's model was enough: `sysSha256_spec` gives the digest and a frame, `readSliceVec`
     defines exactly what the hash reads, and lemmas for word writes outside a range exist.
@@ -70,4 +94,4 @@ signature in the buffer, the digest, the values the loops have not reached yet.
   - Hypotheses the program must meet for `tweak1`: an 8-byte-aligned scratch that does not wrap
     around the address space, an input that does not overlap the slice descriptor being written,
     and an output inside scratch past the hash buffer, clear of the slice descriptors. Every call
-    site in `Verifier.lean` meets them; layer 4 will discharge them.
+    site in `Verifier.lean` meets them, and the layers above discharge them.
