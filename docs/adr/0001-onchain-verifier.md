@@ -1,7 +1,7 @@
 # ADR 0001: On-chain SLH-DSA verifier
 
 Status: accepted · Living design
-Updated: 2026-12-10
+Updated: 2026-12-11
 
 ## Scope and concepts
 
@@ -50,10 +50,11 @@ buffer layout are in the [program README](../../packages/slh-dsa-program/README.
 - **Small inner calls.** The loops only touch the words that change: the hash address in a chain,
   the height and index in a climb. Their calls stay within the five arguments sBPF passes in
   registers.
-- **Shared scratch region.** All scratch memory (920 bytes) is one stack region passed down,
-  since lean-svm forbids a stack pointer from escaping the function that allocated it. Its
-  fields are declared with `svm_scratch`, which computes their aligned offsets; every access is
-  at an offset the compiler can bound, which lean-svm enforces.
+- **Shared scratch region.** All scratch memory (920 bytes) is one region at the start of the
+  program heap, passed down. It was a stack allocation until lean-svm's stack-escape check
+  (lean-svm#48) began refusing stack pointers that helpers reach through memory, as the
+  `sol_sha256` slice descriptors do; a heap pointer is a plain address. Its fields are declared
+  with `svm_scratch`, which computes their aligned offsets.
 - **SDK for the plumbing.** Byte helpers, multi-slice hashing (`Slices`), custom errors
   (`svm_errors`), the scratch layout and the upload buffer come from `LeanSVM.Sdk`
   ([lgalabru/lean-svm#2](https://github.com/lgalabru/lean-svm/pull/2)), so `Verifier.lean` holds
@@ -61,9 +62,11 @@ buffer layout are in the [program README](../../packages/slh-dsa-program/README.
 
 ## Compute budget
 
-Measured on a Surfpool surfnet (Agave 4.3.2 runtime) for the certified build (8,784 B) that the
-deployment runbook ships, sent as v1 transactions whose config carries the compute unit limit:
-404,188 and 415,684 CU on the two valid NIST vectors. Before the SDK port (8,400 B, no `Close`),
+Measured on a Surfpool surfnet (Agave 4.3.2 runtime) and on devnet for the certified build
+(8,856 B) that the deployment runbook ships, sent as v1 transactions whose config carries the
+compute unit limit: 404,160 and 415,656 CU on the two valid NIST vectors. The stack-scratch
+build before it (8,784 B, the lean-svm of 2026-12-10) measured 404,188 and 415,684. Before the
+SDK port (8,400 B, no `Close`),
 the same vectors cost 404,170 and 415,666 CU: dispatching on an argument slice costs 18 CU. Sent as legacy transactions, the
 compute-budget instruction added 120 CU (404,290 and 415,786); the default build (8,264 B)
 measured 403,776 and 415,272 CU that way.
@@ -101,7 +104,7 @@ creation, then up to 3,800).
   valid vectors and error `1` for the 12 invalid ones. Two more writes must be refused: one past
   the end of a buffer (error `2`) and one by a key that is not its authority (error `3`), and
   every buffer must close.
-- **Compiler:** the deployed build passes lean-svm's certification (lowering, 213 optimizer
+- **Compiler:** the deployed build passes lean-svm's certification (lowering, 251 optimizer
   steps, register allocation and code generation).
 - **In the kernel:** every size the program uses is tied to `SHA2_128s` by `svm_const`; the
   derived lengths of both parameter sets are pinned to FIPS 205's table.

@@ -10,7 +10,7 @@ What a successful `Verify` means, and what it rests on.
   `CreateAccountWithSeed` and filled with real `Write` transactions.
 - **Against the specification.** `SlhDsa.Spec` agrees with NIST on all 56 vectors of both
   128-bit SHA2 sets and both interfaces.
-- **By the compiler.** `--certify` checks that lowering, the optimizer (213 steps) and register
+- **By the compiler.** `--certify` checks that lowering, the optimizer (251 steps) and register
   allocation and code generation preserve the Lean program's behavior.
 - **In the kernel.** Every size the program uses is a literal tied to `SlhDsa.SHA2_128s` by a
   theorem `svm_const` generates (`NAME.toNat_eq`).
@@ -40,9 +40,10 @@ The proof also takes as given what lies outside `processVerify`:
 - **The buffer check:** `UploadBuffer.payload` accepted the buffer.
 - **The instruction data:** it is well formed (`PK`, the context length and context, the two
   lengths), and the signature and message fit in the payload.
-- **The memory map:** the stack frame `stackAlloc` returns is aligned and does not overlap the
-  instruction data or the buffer. That holds in Solana's memory map, where the stack, the input
-  region and account data are separate regions.
+- **The memory map:** the scratch, at the start of the program heap, does not overlap the
+  instruction data or the buffer. That holds in Solana's memory map, where the heap, the input
+  region and account data are separate regions. lean-svm's model does not bound the heap: the
+  proof assumes the scratch's 920 bytes exist, which they do (Solana maps 32 KiB).
 
 ## Assumptions
 
@@ -55,7 +56,7 @@ The proof also takes as given what lies outside `processVerify`:
 - **Signature length:** read as `u16`; anything but 7,856 is refused as invalid.
 - **Message length:** read as `u32`; the message must fit in the buffer, so in practice it is
   bounded by the 10 MiB account limit. Hashing costs about one CU per two bytes.
-- **Compute:** 404,188 and 415,684 CU on the two valid vectors. Cost varies with the
+- **Compute:** 404,160 and 415,656 CU on the two valid vectors. Cost varies with the
   signature, since WOTS+ chain lengths depend on the digest. In the worst case each of the 7
   layers hashes 510 chain steps instead of about 262 on average, which puts the estimate near
   700,000 CU (not measured), within the 1.4 million per-transaction limit.

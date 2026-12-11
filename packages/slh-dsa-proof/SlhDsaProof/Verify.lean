@@ -235,13 +235,6 @@ theorem verify_spec {S : UInt64} (hS : S.toNat + SCRATCH < 2 ^ 64) (hal : S.toNa
 
 /-! ### The instruction -/
 
-/-- Moving the stack pointer leaves memory as it was. -/
-theorem readBytes_stackSp (s : SvmState) (x p : UInt64) (n : Nat) :
-    ({ s with stackSp := x } : SvmState).readBytes p n = s.readBytes p n := by
-  induction n generalizing p with
-  | zero => rfl
-  | succ n ih => simp only [SvmState.readBytes, ih]; rfl
-
 /-- A signature of the wrong length is invalid (Algorithm 20, lines 1 to 3). -/
 theorem verify_wrong_length (M SIG ctx PK : Bytes) (h : SIG.length ≠ 7856) :
     SlhDsa.verify SHA2_128s M SIG ctx PK = false := by
@@ -252,8 +245,8 @@ theorem verify_wrong_length (M SIG ctx PK : Bytes) (h : SIG.length ≠ 7856) :
 /-- The `Verify` instruction: for a buffer the program accepts and well-formed instruction data
 `[PK][|ctx|][ctx][signature length][message length]`, it succeeds exactly when FIPS 205's
 `slh_verify` accepts the public key, context, signature and message, and fails with
-`invalidSignature` otherwise. The scratch is the stack frame `stackAlloc` returns; it must not
-overlap the instruction data or the buffer, which hold in Solana's memory map (the stack, the
+`invalidSignature` otherwise. The scratch is the start of the program heap (`HEAP`); it must not
+overlap the instruction data or the buffer, which holds in Solana's memory map (the heap, the
 input region and the account data are separate regions). -/
 theorem processVerify_spec (s : SvmState) (buffer programId : UInt64) (args P : LeanSVM.ByteSlice)
     (hp : UploadBuffer.payload buffer programId BUFFER_MAGIC s = .ok P s)
@@ -262,11 +255,10 @@ theorem processVerify_spec (s : SvmState) (buffer programId : UInt64) (args P : 
     (hmsgLen : msgLen = (s.readU32 (args.ptr + PK64 + 1 + L + 2)).toUInt64)
     (hargs1 : PK64 + 1 ≤ args.len) (hargs2 : args.len = PK64 + 1 + L + 6)
     (hfit : sigLen + msgLen ≤ P.len)
-    (hsp : 920 ≤ s.stackSp.toNat) (hspal : s.stackSp.toNat % 8 = 0)
-    (hpk : Outside (s.stackSp - Scratch.SIZE) args.ptr 32)
-    (hctx : Outside (s.stackSp - Scratch.SIZE) (args.ptr + PK64) (1 + L.toNat))
-    (hmsg : sigLen = SIG64 → Outside (s.stackSp - Scratch.SIZE) (P.ptr + SIG64) msgLen.toNat)
-    (hsig : sigLen = SIG64 → Outside (s.stackSp - Scratch.SIZE) P.ptr 7856) :
+    (hpk : Outside HEAP args.ptr 32)
+    (hctx : Outside HEAP (args.ptr + PK64) (1 + L.toNat))
+    (hmsg : sigLen = SIG64 → Outside HEAP (P.ptr + SIG64) msgLen.toNat)
+    (hsig : sigLen = SIG64 → Outside HEAP P.ptr 7856) :
     ∃ s', processVerify buffer programId args s =
       if SlhDsa.verify SHA2_128s (s.readBytes (P.ptr + SIG64) msgLen.toNat)
           (s.readBytes P.ptr sigLen.toNat) (s.readBytes (args.ptr + PK64 + 1) L.toNat)
@@ -279,28 +271,18 @@ theorem processVerify_spec (s : SvmState) (buffer programId : UInt64) (args P : 
   have esig : (s.readU16 (args.ptr + PK64 + 1 + L)).toUInt64 = sigLen := hsigLen.symm
   have emsg : (s.readU32 (args.ptr + PK64 + 1 + L + 2)).toUInt64 = msgLen := hmsgLen.symm
   by_cases hs : sigLen = SIG64
-  · -- the right length: the stack frame, then `verify`
-    let S := s.stackSp - Scratch.SIZE
-    have hSN : S.toNat = s.stackSp.toNat - 920 :=
-      UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by simp [Scratch.SIZE]; omega))
-    let sA : SvmState := { s with stackSp := S }
-    have hS : S.toNat + SCRATCH < 2 ^ 64 := by
-      unfold SCRATCH; rw [hSN]; have := s.stackSp.toNat_lt; omega
-    have hal : S.toNat % 8 = 0 := by rw [hSN]; omega
-    obtain ⟨s', hv⟩ := verify_spec hS hal sA args.ptr (args.ptr + PK64) (P.ptr + SIG64) msgLen P.ptr
-      hpk (by show Outside S _ (1 + (s.readU8 _).toNat); rw [← eL] at hctx; simpa using hctx)
+  · -- the right length: `verify` on the heap scratch
+    have hS : HEAP.toNat + SCRATCH < 2 ^ 64 := by unfold SCRATCH; decide
+    have hal : HEAP.toNat % 8 = 0 := by decide
+    obtain ⟨s', hv⟩ := verify_spec hS hal s args.ptr (args.ptr + PK64) (P.ptr + SIG64) msgLen P.ptr
+      hpk (by show Outside HEAP _ (1 + (s.readU8 _).toNat); rw [← eL] at hctx; simpa using hctx)
       (hmsg hs) (hsig hs)
     refine ⟨s', ?_⟩
-    have hstack : stackAlloc Scratch.SIZE s = .ok S sA := by
-      simp only [stackAlloc, rawStackAlloc]; rfl
     have r3' : decide (SIG64 + msgLen ≤ P.len) = true := by rw [← hs]; simpa using hfit
     simp only [processVerify, Bind.bind, SolanaM.bind, hp, SolanaM.require, r1,
       SolanaM.pure, loadU8, rawLoadU8, loadU16, rawLoadU16, loadU32, rawLoadU32, UInt64.add_zero,
-      eL, r2, esig, emsg, hs, beq_self_eq_true, r3', decide_true, ↓reduceIte, hstack]
-    rw [hv, show SIG64.toNat = 7856 from rfl]
-    simp only [sA, readBytes_stackSp]
-    rw [show (({ s with stackSp := S } : SvmState).readU8 (args.ptr + PK64)) = s.readU8 (args.ptr + PK64) from rfl,
-      hL]
+      eL, r2, esig, emsg, hs, beq_self_eq_true, r3', decide_true, ↓reduceIte]
+    rw [hv, show SIG64.toNat = 7856 from rfl, hL]
     simp
   · -- the wrong length: invalid, as in Algorithm 20
     refine ⟨s, ?_⟩

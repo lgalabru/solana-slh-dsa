@@ -80,8 +80,9 @@ abbrev BUFFER_MAGIC : UInt32 := 0x534c4844
 
 /-! ### Scratch memory
 
-One stack region the entrypoint allocates and passes down: a `stackAlloc` pointer may not escape
-the function that allocated it. `prefix` is the constant start of every tweakable hash,
+One region at the start of the program heap, passed down to every function. It used to be a
+stack allocation, but the hash slice descriptors hold pointers into it and lean-svm refuses
+stack pointers that helpers reach through memory; heap pointers are plain addresses. `prefix` is the constant start of every tweakable hash,
 `PK.seed ‖ toByte(0, 48) ‖ ADRSc` (FIPS 205, Section 11.2.1), so the compressed address lives
 inside it and `F`, `H` and `T` hash it in place. -/
 
@@ -109,6 +110,10 @@ svm_scratch Scratch where
 
 -- The layout the program was measured with: a change here changes the compute cost.
 example : Scratch.slices = 264 ∧ Scratch.ends = 360 ∧ Scratch.SIZE = 920 := by decide
+
+/-- Where the scratch lives: the start of the program heap, which Solana maps for every invocation
+(32 KiB at `0x300000000`). -/
+abbrev HEAP : Ptr := 0x300000000
 
 /-- The compressed address, inside the prefix. -/
 abbrev ADRS : UInt64 := Scratch.«prefix» + 64
@@ -336,8 +341,7 @@ def processVerify (buffer : AccountView) (programId : Ptr) (args : LeanSVM.ByteS
   SolanaM.require (sigLen + msgLen <= payload.len) Err.invalidInstructionData
   -- Algorithm 20, lines 1 to 3: a signature of the wrong length is invalid
   SolanaM.require (sigLen == SIG64) SlhDsaError.invalidSignature.err
-  let scratch ← stackAlloc Scratch.SIZE
-  verify scratch pk ctx (payload.ptr + SIG64) msgLen payload.ptr
+  verify HEAP pk ctx (payload.ptr + SIG64) msgLen payload.ptr
 
 def entrypoint (input : Ptr) : SolanaM Unit := do
   let (_, ix, _) ← Input.parse1 input
