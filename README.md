@@ -13,6 +13,9 @@ verifier written in Lean 4, compiled to sBPF with
 [lean-svm](https://github.com/lgalabru/lean-svm), and checked transaction by
 transaction against NIST's official test vectors.
 
+New to SLH-DSA? [How SLH-DSA works](https://lgalabru.github.io/solana-slh-dsa/) is an interactive guide that
+explains the scheme from scratch and quizzes you along the way.
+
 > [!IMPORTANT]
 > This repository is purely experimental: a study of what Lean and lean-svm can
 > do, not a product. Do not use it, deploy it to mainnet, or build on it. It has
