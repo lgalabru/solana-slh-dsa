@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How SLH-DSA works: a signature built from nothing but hashing</title>
+<style>
+  :root {
+    --ink: #16181d; --ink-2: #4a4f5a; --muted: #80858f; --rule: #e6e7ea; --wash: #f6f7f9;
+    --accent: #3451d1; --accent-wash: #eef1fd; --pos: #1f7a46; --neg: #c2410c;
+    --serif: "Charter", "Iowan Old Style", "Source Serif Pro", Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: #fff; color: var(--ink); font: 19px/1.62 var(--serif); }
+  .progress { position: fixed; inset: 0 0 auto 0; height: 3px; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); z-index: 10; }
+  main { max-width: 700px; margin: 0 auto; padding: 72px 24px 120px; }
+  header .label { font: 600 13px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  h1 { font: 700 44px/1.12 var(--sans); letter-spacing: -.02em; margin: 14px 0 16px; }
+  header .meta { font: 15px/1.4 var(--sans); color: var(--muted); margin-bottom: 40px; }
+  h2 { font: 700 27px/1.25 var(--sans); letter-spacing: -.01em; margin: 64px 0 12px; }
+  h3 { font: 650 20px/1.3 var(--sans); margin: 40px 0 8px; }
+  p { margin: 0 0 20px; }
+  a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  em.skip { display: block; color: var(--ink-2); font-size: 17px; margin-bottom: 20px; }
+  blockquote { margin: 0 0 24px; padding: 4px 0 4px 18px; border-left: 3px solid var(--rule); color: var(--ink-2); }
+  code { font: 0.84em var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 4px; }
+  pre { font: 14.5px/1.55 var(--mono); background: var(--wash); border: 1px solid var(--rule); border-radius: 10px; padding: 16px 18px; overflow-x: auto; margin: 0 0 24px; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  ol, ul { margin: 0 0 22px; padding-left: 26px; } li { margin: 6px 0; }
+  hr { border: 0; border-top: 1px solid var(--rule); margin: 56px 0 28px; }
+  .math { font-style: italic; }
+  table { width: 100%; border-collapse: collapse; font: 15.5px/1.4 var(--sans); margin: 0 0 26px; }
+  th, td { text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--rule); }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--ink-2); font-size: 13.5px; }
+  td.num { font-variant-numeric: tabular-nums; }
+
+  /* Figures and widgets */
+  figure { margin: 8px 0 34px; }
+  figcaption { font: 14.5px/1.5 var(--sans); color: var(--ink-2); margin-top: 12px; }
+  figcaption b { color: var(--ink); }
+  .widget { border: 1px solid var(--rule); border-radius: 14px; padding: 20px 20px 18px; background: #fff; box-shadow: 0 1px 2px rgba(16,24,40,.04); font-family: var(--sans); }
+  .widget .head { font: 600 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .widget label { font-size: 14px; color: var(--ink-2); }
+  .widget input[type=text] { font: 15px var(--mono); padding: 8px 10px; border: 1px solid #d5d7dc; border-radius: 8px; width: 100%; outline: none; }
+  .widget input[type=text]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+  .widget input[type=range] { width: 100%; accent-color: var(--accent); }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid #d5d7dc; border-radius: 8px; overflow: hidden; }
+  .seg button { font: 500 13px var(--sans); border: 0; background: #fff; padding: 6px 11px; cursor: pointer; color: var(--ink-2); }
+  .seg button + button { border-left: 1px solid #e3e5e8; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .btn { font: 500 13.5px var(--sans); border: 1px solid #d5d7dc; background: #fff; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .hex { font: 13px/1.6 var(--mono); color: var(--ink-2); word-break: break-all; }
+  .stat { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 14px; font-size: 13.5px; color: var(--ink-2); }
+  .stat b { display: block; font: 600 19px/1.2 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+  .cands { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 14px; }
+  .cand { font: 12.5px/1.3 var(--mono); padding: 7px 8px; border-radius: 7px; background: var(--wash); border: 1px solid var(--rule); }
+  .cand small { display: block; color: var(--muted); font-size: 11px; }
+  .cand.ok b { color: var(--ink); } .cand.no { background: #fff4ed; border-color: #fed7c3; } .cand.no b { color: var(--neg); text-decoration: line-through; }
+
+  .ball { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; margin-top: 14px; }
+  .ball span { aspect-ratio: 1; border-radius: 4px; background: var(--wash); display: grid; place-items: center; font: 600 11px var(--mono); color: transparent; transition: background .25s, color .25s; }
+  .ball span.p { background: #d7efe0; color: var(--pos); } .ball span.n { background: #fde0d0; color: var(--neg); }
+
+  .buckets { position: relative; height: 54px; margin: 18px 0 6px; }
+  .buckets .bk { position: absolute; top: 14px; height: 26px; border-right: 1px solid #fff; background: var(--wash); }
+  .buckets .bk.cur { background: var(--accent-wash); }
+  .buckets .bk.alt { background: #fde0d0; }
+  .buckets .mk { position: absolute; top: 6px; width: 2px; height: 42px; background: var(--accent); }
+  .buckets .mk.noise { background: var(--neg); }
+  .axis { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); }
+
+  .bytemap { display: flex; height: 46px; border-radius: 9px; overflow: hidden; margin-top: 6px; gap: 2px; }
+  .bytemap div { display: grid; place-items: center; font: 600 12px var(--sans); color: #fff; cursor: default; min-width: 0; white-space: nowrap; }
+  .bytemap div:hover { filter: brightness(1.08); }
+  .bm-note { min-height: 46px; font: 14px/1.45 var(--sans); color: var(--ink-2); margin-top: 12px; }
+  .bm-note b { color: var(--ink); }
+
+  svg text { font-family: var(--sans); }
+  .footer-note { font-style: italic; color: var(--ink-2); }
+  @media (max-width: 640px) { body { font-size: 17.5px; } h1 { font-size: 34px; } .cands { grid-template-columns: repeat(2, 1fr); } }
+  .chains { display: grid; grid-template-columns: repeat(35, 1fr); gap: 2px; margin-top: 16px; }
+  .chain { display: grid; grid-template-rows: repeat(16, 9px) auto; gap: 1px; }
+  .chain span { border-radius: 2px; background: #eef0f3; }
+  .chain span.rev { background: var(--ink); }
+  .chain span.pub { background: var(--accent-wash); }
+  .chain span.ok { box-shadow: inset 0 0 0 2px var(--pos); background: #d7efe0; }
+  .chain span.bad { box-shadow: inset 0 0 0 2px var(--neg); background: #fde0d0; }
+  .chain b { font: 600 10px var(--mono); text-align: center; color: var(--ink-2); margin-top: 3px; }
+  .chain.cs b { color: var(--accent); }
+</style>
+<link rel="stylesheet" href="tutor.css">
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<main>
+<header>
+  <div class="label">Post-quantum · FIPS 205</div>
+  <h1>How SLH-DSA works: a signature built from nothing but hashing</h1>
+  <div class="meta">A walk through FIPS 205, with live examples and questions · about 25 minutes</div>
+</header>
+
+<p>The signatures that protect Solana accounts today, Ed25519, rest on the hardness of one mathematical problem on elliptic curves. A large quantum computer would solve it. None exists yet, but a key made today may still guard funds in ten years, so it is worth asking now which signature should replace it.</p>
+<p>NIST standardized two answers in 2024. One, ML-DSA, is built on lattices. The other, <b>SLH-DSA</b> (FIPS 205, the standardized form of SPHINCS+), is built from a hash function and nothing else. That makes it the conservative choice: hash functions have been attacked for decades, the attacks that worked were against designs since retired, and a quantum computer only weakens them in a way a longer output undoes. If you trust SHA-256, you can trust SLH-DSA.</p>
+<p>The price is size: an SLH-DSA signature is 7,856 bytes. This article builds the scheme from the ground up, starting from a single hash, and ends with a Solana program that verifies it. It takes shortcuts an implementation cannot; FIPS 205 has the exact rules.</p>
+<p>The page also asks you questions. It starts with four, to see what you already know; every section ends with one; ideas from earlier sections come back without warning; and a skill map in the corner tracks what you have shown you understand. A wrong answer gets a narrower question, not the answer.</p>
+<div class="tutor-slot" data-mode="diagnostic"></div>
+
+<h2 id="hash" data-skill="hash">Hash functions</h2>
+<em class="skip">(Comfortable with SHA-256? Skip to <a href="#commit">Signing with a commitment</a>.)</em>
+<p>A hash function takes any input, a word or a whole file, and returns a short fixed-size fingerprint. SHA-256 returns 32 bytes, usually written as 64 hexadecimal digits. Type below: the fingerprint changes completely with every keystroke.</p>
+
+<figure>
+<div class="widget" id="hp">
+  <div class="head"><span>SHA-256, live</span><span id="hp-bits"></span></div>
+  <label for="hp-a">Input</label>
+  <input type="text" id="hp-a" value="post-quantum Solana" spellcheck="false">
+  <div class="hex" id="hp-ha" style="margin:8px 0 14px"></div>
+  <label for="hp-b">Change one character</label>
+  <input type="text" id="hp-b" value="post-quantum solana" spellcheck="false">
+  <div class="hex" id="hp-hb" style="margin-top:8px"></div>
+</div>
+<figcaption><b>Two inputs one character apart.</b> The counter shows how many of the 256 output bits differ. It hovers around half, which is what an output that looks random should do.</figcaption>
+</figure>
+
+<p>Three properties make a hash useful for signatures:</p>
+<ol>
+  <li><b>One-way.</b> Given a fingerprint, you cannot find an input that produces it, except by guessing. Guessing is hopeless when the input was chosen at random from a huge space; it is easy when the input is "yes" or "no".</li>
+  <li><b>No collisions you can find.</b> Two inputs with the same fingerprint exist (there are more inputs than fingerprints) but nobody can find a pair. SLH-DSA is designed not to depend even on this.</li>
+  <li><b>Looks random.</b> Nothing about the input shows through in the output. Change one bit and about half the output bits flip.</li>
+</ol>
+<p>Why trust them? A hash function is a deliberately structureless scramble of bits. Elliptic curves and lattices have rich algebra, and algebra is what attacks feed on; SHA-256 offers little to hold on to. The best known quantum attack, Grover's algorithm, turns a search of 2<sup>256</sup> into roughly 2<sup>128</sup> steps, and SLH-DSA's parameters are sized for exactly that.</p>
+
+<div class="tutor-slot" data-mode="check" data-q="c-hash"></div>
+
+<h2 id="commit" data-skill="ots">Signing with a commitment</h2>
+<p>A signature needs a secret only Alice knows and a public value everyone can check. Hashing gives both. Alice picks a long random string, say 32 random bytes, keeps it, and publishes its hash. Later, to prove she is Alice, she reveals the string; anyone hashes it and compares. Nobody could have produced it from the hash alone.</p>
+<p>That proves identity, not agreement to a message: Eve can copy the revealed string onto any message she likes. So Alice commits to a choice instead. Suppose the message can only be "sell" or "hold". Alice makes two secrets, publishes both hashes, and reveals the one matching her message. Revealing the "hold" secret signs "hold"; Eve cannot turn it into "sell", because the "sell" secret was never shown.</p>
+<p>Leslie Lamport turned this into a full signature in 1979: a pair of secrets for every bit of the message's hash, 256 pairs in all, revealing one secret from each pair. It works, and it is the ancestor of everything below. But a key is usable once: after two signatures, Eve holds both secrets for many bits and can mix them into a third message. Most of SLH-DSA is about getting past that limit without keeping any record.</p>
+
+<div class="tutor-slot" data-mode="check" data-q="c-ots"></div>
+
+<h2 id="wots" data-skill="wots">Chains: many values from few secrets</h2>
+<p>Lamport needs 512 secrets for one signature. A neater trick signs a whole hexadecimal digit, a number from 0 to 15, with one secret. Alice hashes her secret 15 times in a row, a <b>chain</b> of 16 values, and publishes only the last one. To sign the digit <i>d</i>, she reveals the value after <i>d</i> hashes. Bob hashes it the remaining 15 − <i>d</i> times and checks he lands on the public end.</p>
+<p>Why does that bind Alice to <i>d</i>? Anyone holding step <i>d</i> can compute every later step, so Eve can turn a signature on <i>d</i> into one on any larger digit. Going back to a smaller digit would mean undoing a hash, which nobody can. So each chain only lets the digit grow.</p>
+<p>SLH-DSA signs a 16-byte message digest, 32 hex digits, with 32 chains. To stop digits from growing, it adds 3 more chains for a <b>checksum</b>: the sum of 15 − <i>d</i> over all 32 digits, written as 3 hex digits. Raising any message digit lowers the checksum, and lowering a checksum digit means walking a chain backwards. 35 chains in all: this is WOTS+, the Winternitz one-time signature. Below, each column is a chain, top to bottom from the secret to the public end; the dark cell is what Alice reveals.</p>
+
+<figure>
+<div class="widget" id="wo">
+  <div class="head"><span>WOTS+ · 35 chains, live</span><span id="wo-count"></span></div>
+  <label for="wo-a">Alice signs</label>
+  <input type="text" id="wo-a" value="hold" spellcheck="false">
+  <label for="wo-e" style="display:block;margin-top:10px">Eve wants a signature on</label>
+  <input type="text" id="wo-e" value="sell" spellcheck="false">
+  <div class="chains" id="wo-grid"></div>
+  <div class="hex" id="wo-digits" style="margin-top:10px"></div>
+</div>
+<figcaption><b>Message digits, then checksum digits.</b> For each chain, Eve needs the value at her own digit. Green: her digit is at or below Alice's revealed cell, so she can hash forward to it. Red: it is above, so she would have to undo a hash. (Digits here are the first 16 bytes of SHA-256 of the text; FIPS 205 also mixes a public seed and an address into every hash.)</figcaption>
+</figure>
+
+<p>Try to make every column green by editing Eve's message. You can get many, never all: whenever Eve raises a message digit, the checksum drops, and some checksum chain turns red. To succeed she would need a message whose digest is at least Alice's in every digit, checksum included, which means finding a hash input with a chosen pattern of output, the one thing a hash does not allow.</p>
+
+<div class="tutor-slot" data-mode="check" data-q="c-wots"></div>
+<div class="tutor-slot" data-mode="review"></div>
+
+<h2 id="state" data-skill="stateless">One key, one message</h2>
+<p>Like Lamport's, a WOTS+ key signs once. Sign two different messages and each chain may now be revealed at two positions; Eve can use the lower of the two for each chain, which covers far more messages than either signature alone.</p>
+<p>One fix is a chain of keys: each signature also signs the public key of the next one-time key. That works, but it makes Alice <b>stateful</b>: she must remember which keys she has used, and never forget. A wallet restored from a backup, or a key copied to two machines, could reuse a one-time key without knowing, and lose its security. Schemes like this (XMSS, LMS) exist and are standardized, but they are fragile in practice.</p>
+<p>SLH-DSA is <b>stateless</b>: the only thing Alice keeps is her secret seed. Every signature picks its one-time keys from the message itself, out of a pool so large that picking the same one twice is too unlikely to matter. The next two sections build that pool.</p>
+
+<div class="tutor-slot" data-mode="check" data-q="c-state"></div>
+
+<h2 id="fors" data-skill="fors">A forest of Merkle trees</h2>
+<p>A one-time key reveals a little of itself every time it is used. A <b>few-time</b> key reveals so little each time that it can be used several times before an attacker has enough. SLH-DSA's few-time scheme is FORS, a "forest of random subsets", and it rests on Merkle trees.</p>
+<p>A Merkle tree commits to many values with one hash. Hash each value into a leaf, hash leaves together in pairs, pairs of pairs, and so on up to a single root. To prove one leaf belongs, Alice sends the value and the sibling hash at each level on the way up; Bob recomputes the path and compares the root. Click a leaf:</p>
+
+<figure>
+<div class="widget" id="mk">
+  <div class="head"><span>Merkle proof · 8 leaves</span><span id="mk-n"></span></div>
+  <svg id="mk-svg" viewBox="0 0 640 230" width="100%"></svg>
+</div>
+<figcaption><b>Proving one leaf.</b> Blue: the path Bob recomputes. Orange: the sibling hashes Alice sends. A tree of 2<sup>h</sup> leaves always needs <i>h</i> of them.</figcaption>
+</figure>
+
+<p>FORS for SLH-DSA-SHA2-128s uses 14 trees, each with 4,096 secret leaves (12 levels). The public key is the 14 roots, hashed together. To sign, the message digest is cut into 14 numbers of 12 bits, each between 0 and 4,095, and each picks one leaf in its tree. The signature is those 14 secrets with their proofs: 14 × (1 + 12) = 182 hashes.</p>
+<p>Each signature reveals one leaf per tree. After a few signatures, Eve's only hope is a message whose 14 numbers all land on leaves already revealed. Slide to see how fast her odds grow:</p>
+
+<figure>
+<div class="widget" id="fr">
+  <div class="head"><span>FORS reuse</span><span id="fr-q"></span></div>
+  <input type="range" id="fr-s" min="1" max="64" value="8">
+  <div class="stat">
+    <div><b id="fr-tree">–</b>one tree: chance a leaf is already revealed</div>
+    <div><b id="fr-all">–</b>all 14 trees at once</div>
+    <div><b id="fr-bits">–</b>security left</div>
+  </div>
+</div>
+<figcaption><b>q signatures from one FORS key.</b> At most <i>q</i> of 4,096 leaves are revealed per tree, so a random message forges with probability at most (<i>q</i>/4,096)<sup>14</sup>. A handful of uses keeps it above 2<sup>128</sup> work; dozens do not.</figcaption>
+</figure>
+
+<p>So a FORS key survives a few signatures, but not millions. Building one FORS key per signature is impossible to do up front: a key needs 57,344 secrets. The last piece is how Alice commits to an astronomically large number of FORS keys while computing only the ones she uses.</p>
+
+<div class="tutor-slot" data-mode="check" data-q="c-fors"></div>
+<div class="tutor-slot" data-mode="review"></div>
+
+<h2 id="hyper" data-skill="hyper">Trees that sign trees</h2>
+<p>A Merkle tree of WOTS+ public keys gives a key that signs as many times as it has leaves: the XMSS scheme. A tree with 2<sup>9</sup> = 512 leaves is cheap to build. A tree with 2<sup>63</sup> leaves is not: you would have to compute every leaf to know the root.</p>
+<p>The way around it is to stack trees. The top tree's leaves are WOTS+ keys, and each one signs the root of a tree below it; that tree's leaves sign the roots of trees further down, and so on. SLH-DSA-SHA2-128s stacks 7 layers of 512-leaf trees, a <b>hypertree</b> 63 levels tall, and the bottom layer's WOTS+ keys sign FORS public keys: 2<sup>63</sup> of them. Alice only ever builds the 7 small trees on the path she uses.</p>
+
+<figure>
+<div class="widget">
+  <div class="head"><span>Hypertree · 7 layers of 2<sup>9</sup> leaves</span></div>
+  <svg viewBox="0 0 640 250" width="100%" id="ht-svg"></svg>
+</div>
+<figcaption><b>One path through the hypertree.</b> Each small tree's root is signed by a WOTS+ key in the tree above; the bottom one signs a FORS key, which signs the message. Only the path is computed; the rest of the 2<sup>63</sup> leaves exist in principle and are never built.</figcaption>
+</figure>
+
+<p>Where do all those secrets come from, if Alice stores only a seed? Every secret is derived by hashing the seed with its position: tree, layer, leaf, chain. Anyone who sees the outputs learns nothing about the seed, and Alice can regenerate any secret on demand. Reusing a WOTS+ key in the hypertree is harmless too: each one only ever signs the same root, and signing the same message twice reveals nothing new.</p>
+
+<div class="tutor-slot" data-mode="check" data-q="c-hyper"></div>
+
+<h2 id="assembled" data-skill="budget">SLH-DSA, assembled</h2>
+<p>A signature on a message now goes like this:</p>
+<ol>
+  <li>Hash the message with a per-signature random value <i>R</i> and the public key into a digest.</li>
+  <li>Use part of the digest (168 bits) as the 14 FORS indices, and the rest (63 bits) to pick which of the 2<sup>63</sup> FORS keys signs.</li>
+  <li>Sign with that FORS key, then sign its public key up the hypertree: one WOTS+ signature and one 9-hash Merkle proof per layer, 7 layers, ending at the root, which is the public key.</li>
+</ol>
+<p>The verifier runs it all upwards and compares the root. For SLH-DSA-SHA2-128s:</p>
+
+<figure>
+<div class="widget">
+  <div class="head"><span>SLH-DSA-SHA2-128s signature · 7,856 bytes</span></div>
+  <div class="bytemap" id="sbm"></div>
+  <div class="bm-note" id="sbm-note">Hover over a part of the signature.</div>
+</div>
+<figcaption><b>R ‖ FORS ‖ hypertree.</b> Widths to scale. Every value is a 16-byte hash: 1 for R, 182 for FORS, 7 × (35 + 9) = 308 for the hypertree.</figcaption>
+</figure>
+
+<table>
+  <thead><tr><th>SLH-DSA-SHA2-128s</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>Public key</td><td class="num">32 bytes (a seed and the hypertree root)</td></tr>
+    <tr><td>Signature</td><td class="num">7,856 bytes</td></tr>
+    <tr><td>Hash</td><td class="num">SHA-256 only</td></tr>
+    <tr><td>FORS</td><td class="num">14 trees × 4,096 leaves</td></tr>
+    <tr><td>Hypertree</td><td class="num">7 layers × 2<sup>9</sup> leaves, WOTS+ with 35 chains of 16</td></tr>
+    <tr><td>Designed for</td><td class="num">up to 2<sup>64</sup> signatures per key</td></tr>
+  </tbody>
+</table>
+
+<p>Why can one key sign 2<sup>64</sup> messages when a FORS key is only good for a few? Because the 63-bit choice spreads signatures over 2<sup>63</sup> FORS keys. Even at 2<sup>64</sup> signatures, the average key is used twice, and the parameters are chosen so that the unlucky keys used more often still leave a forger facing about 2<sup>128</sup> work. Nobody will get close to 2<sup>64</sup> signatures: at a billion per second, it takes over 500 years.</p>
+
+<div class="tutor-slot" data-mode="check" data-q="c-budget"></div>
+<div class="tutor-slot" data-mode="review"></div>
+
+<h2 id="solana" data-skill="budget">Verifying it on Solana</h2>
+<p>SLH-DSA-SHA2-128s needs only SHA-256, and Solana programs have it as a syscall, <code>sol_sha256</code>, which hashes several byte ranges in one call. A verification is about 2,100 hashes: 183 for FORS, then for each of the 7 layers a WOTS+ public key (on average about half of 35 × 15 chain steps) and a 9-step climb.</p>
+<p>The open-source <a href="https://github.com/lgalabru/solana-slh-dsa">solana-slh-dsa</a> verifier does it in about 410,000 compute units, under a third of a transaction's budget. A 7,856-byte signature does not fit in one transaction (even the newer v1 format carries 4,096 bytes), so the client writes the signature and message into a buffer account in a few transactions, then calls <code>Verify</code>, then closes the buffer to recover its rent. The program is written in Lean, compiled to Solana bytecode, and comes with a proof checked by Lean's kernel that it computes exactly what FIPS 205 specifies, for every input.</p>
+
+<h2 id="end">So, should you use it?</h2>
+<p>For the keys that matter most, perhaps. SLH-DSA's security asks you to believe only that SHA-256 is a good hash, the most conservative bet in post-quantum cryptography. You pay in bytes: a signature more than 120 times longer than Ed25519's, and a verification that costs a few hundred thousand compute units instead of a native check. For a validator checking thousands of signatures per second it is too heavy. For a vault, a governance key, or a recovery key that must still mean something in twenty years, it may be exactly the right trade.</p>
+
+<div class="tutor-slot" data-mode="final"></div>
+
+<hr>
+<p class="footer-note">SLH-DSA is specified in <a href="https://doi.org/10.6028/NIST.FIPS.205">FIPS 205</a>. The flow of this article follows Dankrad Feist's <a href="https://tempo.com/blog/how-slh-dsa-works">How SLH-DSA works</a>. The on-chain verifier is <a href="https://github.com/lgalabru/solana-slh-dsa">lgalabru/solana-slh-dsa</a>, an experiment that is not audited. The questions follow Jane Street's <a href="https://github.com/janestreet/agent_skills/tree/main/socratic-tutor">socratic-tutor</a> skill; your progress stays in this browser, and every hash on this page is computed live.</p>
+</main>
+<script src="sha256.js"></script>
+<script>
+// Reading progress
+const bar = document.getElementById('progress');
+addEventListener('scroll', () => { const h = document.documentElement; bar.style.transform = 'scaleX(' + (h.scrollTop / (h.scrollHeight - h.clientHeight)) + ')'; });
+
+const H = SHA256, hex = H.hex;
+const bitsDiff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) { let x = a[i] ^ b[i]; while (x) { n += x & 1; x >>= 1; } } return n; };
+
+// ---- Hash playground ----
+(() => {
+  const a = document.getElementById('hp-a'), b = document.getElementById('hp-b');
+  const run = () => {
+    const ha = H.text(a.value), hb = H.text(b.value);
+    document.getElementById('hp-ha').textContent = hex(ha);
+    document.getElementById('hp-hb').textContent = hex(hb);
+    document.getElementById('hp-bits').textContent = bitsDiff(ha, hb) + ' of 256 bits differ';
+  };
+  a.oninput = b.oninput = run; run();
+})();
+
+// ---- WOTS+ chains ----
+function wotsDigits(msg) {
+  const d = H.text(msg).slice(0, 16), digits = [];
+  for (const x of d) digits.push(x >> 4, x & 15);
+  const csum = digits.reduce((s, v) => s + 15 - v, 0);
+  digits.push((csum >> 8) & 15, (csum >> 4) & 15, csum & 15);
+  return digits;
+}
+(() => {
+  const a = document.getElementById('wo-a'), e = document.getElementById('wo-e'), grid = document.getElementById('wo-grid');
+  const run = () => {
+    const A = wotsDigits(a.value), E = wotsDigits(e.value);
+    let red = 0, html = '';
+    for (let i = 0; i < 35; i++) {
+      let col = '<div class="chain' + (i >= 32 ? ' cs' : '') + '">';
+      for (let r = 0; r < 16; r++) {
+        let cls = r < A[i] ? 'sec' : (r === A[i] ? 'rev' : 'pub');
+        if (r === E[i]) cls += E[i] >= A[i] ? ' ok' : ' bad';
+        col += '<span class="' + cls + '"></span>';
+      }
+      if (E[i] < A[i]) red++;
+      html += col + '<b>' + A[i].toString(16) + '</b></div>';
+    }
+    grid.innerHTML = html;
+    document.getElementById('wo-count').textContent = red === 0 ? 'Eve can forge!' : red + ' of 35 chains need a hash undone';
+    const f = d => d.slice(0, 32).map(x => x.toString(16)).join('') + ' ‖ ' + d.slice(32).map(x => x.toString(16)).join('');
+    document.getElementById('wo-digits').innerHTML = 'Alice: ' + f(A) + '<br>Eve:&nbsp;&nbsp; ' + f(E);
+  };
+  a.oninput = e.oninput = run; run();
+})();
+
+// ---- Merkle proof ----
+(() => {
+  const svg = document.getElementById('mk-svg'), NS = 'http://www.w3.org/2000/svg';
+  const levels = [8, 4, 2, 1], W = 640, pos = [];
+  levels.forEach((n, l) => { pos[l] = []; for (let i = 0; i < n; i++) pos[l].push([W * (i + 0.5) / n, 200 - l * 60]); });
+  let sel = 5;
+  const draw = () => {
+    svg.innerHTML = '';
+    const path = new Set(), sib = new Set();
+    let idx = sel;
+    for (let l = 0; l < 4; l++) { path.add(l + ':' + idx); if (l < 3) sib.add(l + ':' + (idx ^ 1)); idx >>= 1; }
+    for (let l = 1; l < 4; l++) pos[l].forEach(([x, y], i) => {
+      [2 * i, 2 * i + 1].forEach(c => { const [cx, cy] = pos[l - 1][c]; const ln = document.createElementNS(NS, 'line');
+        Object.entries({ x1: x, y1: y, x2: cx, y2: cy, stroke: path.has(l + ':' + i) && path.has((l - 1) + ':' + c) ? '#3451d1' : '#d5d7dc', 'stroke-width': 2 }).forEach(([k, v]) => ln.setAttribute(k, v)); svg.append(ln); }); });
+    levels.forEach((n, l) => pos[l].forEach(([x, y], i) => {
+      const key = l + ':' + i, c = document.createElementNS(NS, 'circle');
+      const fill = path.has(key) ? '#3451d1' : sib.has(key) ? '#ea7a3b' : '#fff';
+      Object.entries({ cx: x, cy: y, r: l === 0 ? 15 : 13, fill, stroke: path.has(key) ? '#3451d1' : sib.has(key) ? '#ea7a3b' : '#b8bcc4', 'stroke-width': 2 }).forEach(([k, v]) => c.setAttribute(k, v));
+      if (l === 0) { c.style.cursor = 'pointer'; c.onclick = () => { sel = i; draw(); }; }
+      svg.append(c);
+      const t = document.createElementNS(NS, 'text');
+      Object.entries({ x, y: y + 4, 'text-anchor': 'middle', 'font-size': 11, fill: path.has(key) || sib.has(key) ? '#fff' : '#4a4f5a', 'pointer-events': 'none' }).forEach(([k, v]) => t.setAttribute(k, v));
+      t.textContent = l === 3 ? 'root' : l === 0 ? 's' + i : 'h'; svg.append(t);
+    }));
+    document.getElementById('mk-n').textContent = 'leaf ' + sel + ': 3 sibling hashes';
+  };
+  draw();
+})();
+
+// ---- FORS reuse ----
+(() => {
+  const s = document.getElementById('fr-s');
+  const run = () => {
+    const q = +s.value, bits = 14 * (12 - Math.log2(q));
+    document.getElementById('fr-q').textContent = q + (q === 1 ? ' signature' : ' signatures');
+    document.getElementById('fr-tree').textContent = q + ' / 4,096';
+    document.getElementById('fr-all').textContent = '2^−' + bits.toFixed(0);
+    const b = document.getElementById('fr-bits'); b.textContent = bits.toFixed(0) + ' bits'; b.style.color = bits >= 128 ? 'var(--pos)' : bits >= 100 ? 'var(--ink)' : 'var(--neg)';
+  };
+  s.oninput = run; run();
+})();
+
+// ---- Hypertree sketch ----
+(() => {
+  const svg = document.getElementById('ht-svg'), NS = 'http://www.w3.org/2000/svg';
+  const add = (tag, at) => { const e = document.createElementNS(NS, tag); Object.entries(at).forEach(([k, v]) => e.setAttribute(k, v)); svg.append(e); return e; };
+  const rows = [{ y: 20, xs: [320] }, { y: 95, xs: [200, 320, 440] }, { y: 170, xs: [140, 230, 320, 410, 500] }];
+  rows.forEach((r, ri) => r.xs.forEach(x => {
+    const on = x === 320;
+    add('path', { d: `M${x} ${r.y} L${x - 34} ${r.y + 46} L${x + 34} ${r.y + 46} Z`, fill: on ? '#eef1fd' : '#f6f7f9', stroke: on ? '#3451d1' : '#d5d7dc', 'stroke-width': on ? 2 : 1 });
+    if (on && ri < 2) add('line', { x1: 320, y1: r.y + 46, x2: 320, y2: r.y + 75, stroke: '#3451d1', 'stroke-width': 2, 'stroke-dasharray': '3 3' });
+  }));
+  add('text', { x: 360, y: 46, 'font-size': 12, fill: '#4a4f5a' }).textContent = 'layer 6: its root is the public key';
+  add('text', { x: 470, y: 120, 'font-size': 12, fill: '#4a4f5a' }).textContent = '…';
+  add('text', { x: 530, y: 196, 'font-size': 12, fill: '#4a4f5a' }).textContent = 'layer 0';
+  add('rect', { x: 296, y: 226, width: 48, height: 18, rx: 4, fill: '#d7efe0', stroke: '#1f7a46' });
+  add('line', { x1: 320, y1: 216, x2: 320, y2: 226, stroke: '#1f7a46', 'stroke-width': 2 });
+  add('text', { x: 320, y: 239, 'font-size': 11, 'text-anchor': 'middle', fill: '#1f7a46' }).textContent = 'FORS';
+  add('text', { x: 360, y: 239, 'font-size': 12, fill: '#4a4f5a' }).textContent = 'signs the message';
+})();
+
+// ---- Signature anatomy ----
+(() => {
+  const parts = [
+    ['R', 16, '#6b7280', '<b>R</b>, 16 bytes: the per-signature value mixed into the message digest, so the FORS indices and the FORS key are unpredictable.'],
+    ['FORS', 2912, '#ea7a3b', '<b>FORS signature</b>, 2,912 bytes: 14 revealed leaves, each with 12 sibling hashes. 14 × 13 × 16 bytes.'],
+    ['Hypertree', 4928, '#3451d1', '<b>Hypertree signature</b>, 4,928 bytes: 7 layers, each a WOTS+ signature (35 chain values) and a Merkle proof (9 siblings). 7 × 44 × 16 bytes.']];
+  const map = document.getElementById('sbm'), note = document.getElementById('sbm-note');
+  for (const [name, size, color, text] of parts) {
+    const d = document.createElement('div'); d.style.flex = size; d.style.background = color; d.textContent = size > 400 ? name : '';
+    d.onmouseenter = () => note.innerHTML = text; map.append(d);
+  }
+})();
+</script>
+<script type="application/json" id="tutor-data">
+{
+ "key": "slh-dsa-v1",
+ "topic": "SLH-DSA",
+ "target": 4,
+ "skills": [
+  {
+   "id": "hash",
+   "name": "Hash functions"
+  },
+  {
+   "id": "ots",
+   "name": "One-time signatures"
+  },
+  {
+   "id": "wots",
+   "name": "Chains and checksum"
+  },
+  {
+   "id": "stateless",
+   "name": "Staying stateless"
+  },
+  {
+   "id": "fors",
+   "name": "FORS, few-time"
+  },
+  {
+   "id": "hyper",
+   "name": "Hypertrees"
+  },
+  {
+   "id": "budget",
+   "name": "Sizes, limits, Solana"
+  }
+ ],
+ "questions": [
+  {
+   "id": "d1",
+   "skill": "hash",
+   "role": "diag",
+   "prompt": "You know the SHA-256 fingerprint of a secret 32-byte value. Can you find the value?",
+   "choices": [
+    "Yes, by running SHA-256 backwards",
+    "Only by guessing, and there are 2²⁵⁶ possibilities",
+    "Yes, if you have a fast computer"
+   ],
+   "answer": 1,
+   "explain": "Hash functions are one-way: the only known approach is guessing, hopeless over 2²⁵⁶ possibilities."
+  },
+  {
+   "id": "d2",
+   "skill": "ots",
+   "role": "diag",
+   "prompt": "A signature should let Bob check that Alice signed this message. What must Eve be unable to do after seeing one signature?",
+   "choices": [
+    "Read the message",
+    "Produce a valid signature on a different message",
+    "Check the signature herself"
+   ],
+   "answer": 1,
+   "explain": "Signatures are public and checkable by anyone, Eve included. What she must not be able to do is forge one for another message."
+  },
+  {
+   "id": "d3",
+   "skill": "fors",
+   "role": "diag",
+   "prompt": "A tree commits to 4,096 values under one root hash. To prove one value belongs, how many hashes would you expect to send along with it?",
+   "choices": [
+    "4,095",
+    "About 12",
+    "1"
+   ],
+   "answer": 1,
+   "explain": "One sibling per level of a binary tree: 4,096 = 2¹², so 12. That is the Merkle proof."
+  },
+  {
+   "id": "d4",
+   "skill": "stateless",
+   "role": "diag",
+   "prompt": "A signing scheme requires remembering which keys you have already used. Restoring a wallet from last month's backup could…",
+   "choices": [
+    "…reuse a key that must only be used once",
+    "…lose nothing: keys are derived from the seed",
+    "…make signatures larger"
+   ],
+   "answer": 0,
+   "explain": "That is the danger of stateful schemes: an old backup does not know about recent signatures. SLH-DSA is designed so there is nothing to remember."
+  },
+  {
+   "id": "c-hash",
+   "skill": "hash",
+   "role": "check",
+   "prompt": "Alice publishes the SHA-256 of her answer to a yes-or-no question, to reveal later. Is the answer hidden until then?",
+   "choices": [
+    "Yes, hash functions are one-way",
+    "No: Eve can hash \"yes\" and \"no\" and compare"
+   ],
+   "answer": 1,
+   "nudges": [
+    "One-way means you cannot run the hash backwards. Does Eve need to run it backwards here, or can she just try inputs?"
+   ],
+   "explain": "One-wayness only protects inputs nobody can guess. With two possible inputs, Eve hashes both. That is why SLH-DSA's secrets are long random strings.",
+   "devil": {
+    "prompt": "So should Alice add something to her answer before hashing?",
+    "choices": [
+     "No, nothing helps",
+     "Yes: a long random string, revealed together with the answer later"
+    ],
+    "answer": 1,
+    "explain": "Hashing the answer with 32 random bytes makes guessing hopeless again; revealing both later still lets anyone check."
+   }
+  },
+  {
+   "id": "c-ots",
+   "skill": "ots",
+   "role": "check",
+   "prompt": "Alice signs \"hold\" by revealing her \"hold\" secret. Why can't Eve turn it into a signature on \"sell\"?",
+   "choices": [
+    "Because the hashes are public",
+    "Because the \"sell\" secret was never revealed, and hashes cannot be reversed to find it",
+    "Because Bob would notice the change"
+   ],
+   "answer": 1,
+   "nudges": [
+    "What does a signature on \"sell\" need to contain, and where would Eve get it?"
+   ],
+   "explain": "Signing \"sell\" needs the \"sell\" secret. Eve only has its hash, and finding an input for a given hash is exactly what a hash function prevents."
+  },
+  {
+   "id": "c-wots",
+   "skill": "wots",
+   "role": "check",
+   "prompt": "Alice signs the digit 9 by revealing step 9 of a chain. Which digits could Eve now sign on that chain?",
+   "choices": [
+    "Any digit",
+    "9 and anything smaller",
+    "9 and anything larger"
+   ],
+   "answer": 2,
+   "nudges": [
+    "From step 9, which direction can you move along the chain: forward (hash again) or backward (undo a hash)?"
+   ],
+   "explain": "Eve can hash forward to steps 10…15, so she can sign any larger digit, never a smaller one. The checksum chains exist to make 'larger' useless.",
+   "devil": {
+    "prompt": "So with only the 32 message chains and no checksum, could Eve forge?",
+    "choices": [
+     "No, the chains are enough",
+     "Yes: any message whose digits are all at least Alice's"
+    ],
+    "answer": 1,
+    "explain": "Without a checksum, raising digits is free. The checksum falls whenever a message digit rises, and checksum chains cannot go backwards."
+   }
+  },
+  {
+   "id": "c-state",
+   "skill": "stateless",
+   "role": "check",
+   "prompt": "Why is a scheme where each signature authorizes the next one-time key considered fragile?",
+   "choices": [
+    "It makes signatures too large",
+    "The signer must never lose track of which keys were used: a restored backup or a copied key can reuse one",
+    "Verifiers must store every past signature"
+   ],
+   "answer": 1,
+   "nudges": [
+    "What does Alice have to remember between two signatures, and what happens if she forgets?"
+   ],
+   "explain": "Stateful schemes are secure only if the state is never rolled back or duplicated. SLH-DSA removes the state: the message itself picks the keys."
+  },
+  {
+   "id": "c-fors",
+   "skill": "fors",
+   "role": "check",
+   "prompt": "A FORS key with 14 trees of 4,096 leaves has signed 8 messages. Roughly how many bits of security does it have left against a random forgery?",
+   "choices": [
+    "About 126",
+    "About 8",
+    "Still 168"
+   ],
+   "answer": 0,
+   "nudges": [
+    "In one tree, at most 8 of 4,096 leaves are revealed: a 1-in-512 chance, or 2⁻⁹. What happens across 14 independent trees?"
+   ],
+   "explain": "(8/4096)¹⁴ = (2⁻⁹)¹⁴ = 2⁻¹²⁶. Try the slider: each doubling of signatures costs 14 bits."
+  },
+  {
+   "id": "c-hyper",
+   "skill": "hyper",
+   "role": "check",
+   "prompt": "Why stack 7 layers of 512-leaf trees instead of building one tree with 2⁶³ leaves?",
+   "choices": [
+    "A single tree would be less secure",
+    "To know the root of one big tree you must compute every leaf; stacked trees let Alice build only the path she uses",
+    "FIPS 205 forbids large trees"
+   ],
+   "answer": 1,
+   "nudges": [
+    "How is a Merkle root computed? What would it take to compute the root of a 2⁶³-leaf tree?"
+   ],
+   "explain": "A root depends on every leaf below it. With small trees signing small trees, a signature only needs the 7 trees along one path."
+  },
+  {
+   "id": "c-budget",
+   "skill": "budget",
+   "role": "check",
+   "prompt": "An SLH-DSA-SHA2-128s signature is 7,856 bytes. Which part is the largest?",
+   "choices": [
+    "R",
+    "The FORS signature",
+    "The hypertree signature"
+   ],
+   "answer": 2,
+   "nudges": [
+    "Count values: FORS is 14 × 13 hashes. The hypertree is 7 layers of 35 chain values plus 9 siblings. Which is more?"
+   ],
+   "explain": "Hypertree: 7 × 44 × 16 = 4,928 bytes. FORS: 14 × 13 × 16 = 2,912. R: 16."
+  },
+  {
+   "id": "p-hash1",
+   "skill": "hash",
+   "role": "pool",
+   "prompt": "Change one character of the input to SHA-256. About how many of the 256 output bits change?",
+   "choices": [
+    "One",
+    "About 128",
+    "All 256"
+   ],
+   "answer": 1,
+   "nudges": [
+    "If outputs look random, each bit is like a coin flip after any change. How many of 256 coins land differently on average?"
+   ],
+   "explain": "About half: an output that looks random flips each bit with probability ½. Try it in the playground."
+  },
+  {
+   "id": "p-hash2",
+   "skill": "hash",
+   "role": "pool",
+   "prompt": "Grover's algorithm speeds up guessing on a quantum computer. What does it do to a 2²⁵⁶ search?",
+   "choices": [
+    "Breaks it completely",
+    "Brings it to about 2¹²⁸ steps",
+    "Nothing"
+   ],
+   "answer": 1,
+   "nudges": [
+    "Grover gives a square-root speedup. What is the square root of 2²⁵⁶?"
+   ],
+   "explain": "A square-root speedup: √(2²⁵⁶) = 2¹²⁸, still far out of reach. Longer outputs undo it, unlike the attacks on elliptic curves."
+  },
+  {
+   "id": "p-ots1",
+   "skill": "ots",
+   "role": "pool",
+   "prompt": "Lamport's scheme uses a pair of secrets per bit of a 256-bit hash. After Alice signs two different messages with one key, what can Eve do?",
+   "choices": [
+    "Nothing new",
+    "Mix revealed secrets from both signatures to sign a third message",
+    "Recover Alice's whole key"
+   ],
+   "answer": 1,
+   "nudges": [
+    "For a bit where the two messages differ, how many of the pair's secrets has Eve seen?"
+   ],
+   "explain": "Where the messages differ, Eve has both secrets of the pair, so she can choose either bit there. That lets her sign new messages built from the two."
+  },
+  {
+   "id": "p-ots2",
+   "skill": "ots",
+   "role": "pool",
+   "prompt": "How many secrets does a Lamport key for a 256-bit hash hold?",
+   "answer": 512,
+   "nudges": [
+    "One pair per bit, 256 bits."
+   ],
+   "explain": "256 pairs, 512 secrets: the reason WOTS+ chains were invented."
+  },
+  {
+   "id": "p-wots1",
+   "skill": "wots",
+   "role": "pool",
+   "prompt": "Alice's 32 message digits sum to 300. What is the checksum, the sum of 15 − d over the 32 digits?",
+   "answer": 180,
+   "nudges": [
+    "Each term is 15 − d. Sum 32 of those: 32 × 15, minus the sum of the digits."
+   ],
+   "explain": "32 × 15 − 300 = 480 − 300 = 180, written as 3 hex digits: 0b4."
+  },
+  {
+   "id": "p-wots2",
+   "skill": "wots",
+   "role": "pool",
+   "prompt": "Eve raises one message digit from 6 to 7. What happens to the checksum?",
+   "choices": [
+    "It rises by 1",
+    "It falls by 1",
+    "It stays the same"
+   ],
+   "answer": 1,
+   "nudges": [
+    "The checksum adds up 15 − d. What happens to 15 − d when d goes from 6 to 7?"
+   ],
+   "explain": "15 − 7 is one less than 15 − 6, so the checksum falls by 1, and a lower checksum digit is a step backwards on a checksum chain."
+  },
+  {
+   "id": "p-state1",
+   "skill": "stateless",
+   "role": "pool",
+   "prompt": "In SLH-DSA, what decides which FORS key and which leaves a signature uses?",
+   "choices": [
+    "A counter Alice keeps",
+    "The message digest",
+    "Bob's request"
+   ],
+   "answer": 1,
+   "nudges": [
+    "SLH-DSA keeps no state. What is left that changes from one signature to the next?"
+   ],
+   "explain": "The digest of the message (with R and the public key) picks both the FORS key among 2⁶³ and the leaves within it. No counter, no state."
+  },
+  {
+   "id": "p-fors1",
+   "skill": "fors",
+   "role": "pool",
+   "prompt": "FORS cuts 168 bits of the digest into numbers of 12 bits. How many trees does that give?",
+   "answer": 14,
+   "nudges": [
+    "168 ÷ 12."
+   ],
+   "explain": "168 / 12 = 14 trees, each index picking one of 2¹² = 4,096 leaves."
+  },
+  {
+   "id": "p-fors2",
+   "skill": "fors",
+   "role": "pool",
+   "prompt": "Why not use one FORS key for every signature Alice will ever make?",
+   "choices": [
+    "Each signature reveals leaves; after many, forging is easy",
+    "FORS keys expire",
+    "The roots would change"
+   ],
+   "answer": 0,
+   "nudges": [
+    "Use the slider in your head: what happens to the security bits as signatures go from 8 to thousands?"
+   ],
+   "explain": "Each use reveals 14 leaves. Security drops 14 bits per doubling of uses, so a FORS key is only good for a few."
+  },
+  {
+   "id": "p-hyper1",
+   "skill": "hyper",
+   "role": "pool",
+   "prompt": "Where do the trillions of secrets in an SLH-DSA key come from?",
+   "choices": [
+    "Alice stores them",
+    "They are derived on demand by hashing a secret seed with each secret's position",
+    "The verifier sends them"
+   ],
+   "answer": 1,
+   "nudges": [
+    "The only thing SLH-DSA asks Alice to keep is a seed. How can one seed stand for every secret?"
+   ],
+   "explain": "Each secret is a hash of the seed and its address (layer, tree, leaf, chain), regenerated whenever needed."
+  },
+  {
+   "id": "p-hyper2",
+   "skill": "hyper",
+   "role": "pool",
+   "prompt": "A WOTS+ key in the hypertree signs the same tree root every time it is used. Is that reuse dangerous?",
+   "choices": [
+    "Yes, WOTS+ is one-time",
+    "No: signing the same message again reveals exactly the same chain values"
+   ],
+   "answer": 1,
+   "nudges": [
+    "What made WOTS+ reuse dangerous: signing twice, or signing two different messages?"
+   ],
+   "explain": "The danger was two different messages. The same root gives the same digits, so the same values are revealed again: nothing new leaks."
+  },
+  {
+   "id": "p-bud1",
+   "skill": "budget",
+   "role": "pool",
+   "prompt": "How does a Solana program get SHA-256 for SLH-DSA?",
+   "choices": [
+    "It implements SHA-256 in bytecode",
+    "The sol_sha256 syscall",
+    "It cannot; it needs SHAKE"
+   ],
+   "answer": 1,
+   "nudges": [
+    "SLH-DSA-SHA2-128s needs only SHA-256. Does Solana offer it natively?"
+   ],
+   "explain": "sol_sha256 hashes several byte ranges in one call, which is why a verification of about 2,100 hashes costs around 410,000 compute units."
+  },
+  {
+   "id": "p-bud2",
+   "skill": "budget",
+   "role": "pool",
+   "prompt": "Why must a Solana client write an SLH-DSA signature into a buffer account first?",
+   "choices": [
+    "7,856 bytes do not fit in a transaction, even a 4,096-byte v1 one",
+    "Programs cannot read instruction data",
+    "Buffers are cheaper"
+   ],
+   "answer": 0,
+   "nudges": [
+    "Compare the signature size with the largest transaction."
+   ],
+   "explain": "The signature is nearly twice the largest transaction, so it is written in chunks into an account, verified from there, and the account closed."
+  },
+  {
+   "id": "p-all",
+   "skill": "*",
+   "role": "pool",
+   "prompt": "Remove the checksum chains from SLH-DSA's WOTS+. What breaks first?",
+   "choices": [
+    "Nothing, FORS protects the message",
+    "Eve can raise digits in a WOTS+ signature, forging a hypertree signature on a different root",
+    "Signatures get larger"
+   ],
+   "answer": 1,
+   "nudges": [
+    "What does each WOTS+ key in the hypertree sign, and what lets Eve change a signed digit upwards?"
+   ],
+   "explain": "Without the checksum, any root whose digits are all at least the signed one gets a valid WOTS+ signature, so Eve could attach a different tree, and from there a FORS key of her own."
+  }
+ ]
+}
+</script>
+<script src="tutor.js"></script>
+</body>
+</html>
